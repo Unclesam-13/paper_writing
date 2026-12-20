@@ -1,0 +1,74 @@
+// 外壳：顶栏、导航、标签页、分栏
+// Shell: top bar, navigation, tabs, split panes
+
+import { h, t, fill, on, emit, setLang, getLang, prefs, toast, modal } from './core.js';
+import { S, openProject, openFolder, saveCopy, exportZip, changed, flush } from './store.js';
+import { mountSheet, sheetHidden } from './sheet.js';
+import { pending } from './edits.js';
+import { aiReady } from './ai.js';
+import home from './views/home.js';
+import revise from './views/revise.js';
+import argue from './views/argue.js';
+import refs from './views/refs.js';
+import review from './views/review.js';
+import language from './views/language.js';
+import submit from './views/submit.js';
+import chat from './views/chat.js';
+import settings from './views/settings.js';
+
+const VIEWS = [home, revise, argue, refs, review, language, submit, chat, settings];
+const FREE = new Set(['home', 'settings']); // 没打开稿件也能看的页面
+
+const app = document.getElementById('app');
+const top = h('header.top'); const nav = h('nav.rail'); const tabs = h('div.tabs', { role: 'tablist' }); const pane = h('main.pane', { id: 'pane', tabindex: '-1' }); const sheet = h('section.sheet'); const grip = h('div.grip', { role: 'separator', 'aria-orientation': 'vertical', tabindex: '0' });
+app.append(top, nav, h('div.work', tabs, pane), grip, sheet);
+
+const route = () => { const [v, tb] = location.hash.replace(/^#\//, '').split('/'); const view = VIEWS.find((x) => x.id === v) || home; return { view, tab: view.tabs.find((x) => x.id === tb) || view.tabs.find((x) => x.id === prefs.get('tab.' + view.id)) || view.tabs[0] }; };
+const left = () => (S.p ? { revise: S.p.comments.filter((c) => c.status === 'todo').length + pending().length } : {});
+
+function drawTop() {
+  const n = changed().length;
+  fill(top, h('a.brand', { href: '#/home' }, h('span.caret', { 'aria-hidden': 'true' }), h('span.word', 'Paper Writing')),
+    S.p && h('span.name', { title: S.p.main }, S.p.name), h('span.grow'),
+    S.p && h('button.toggle-sheet', { type: 'button', onclick: () => document.body.classList.toggle('show-sheet') }, t('稿件', 'Manuscript')),
+    S.p && h('button', { type: 'button', class: n ? 'main' : '', onclick: saveCopy }, t('存成新副本', 'Save a new copy')), S.p && h('button.hide-s', { type: 'button', onclick: exportZip }, t('导出压缩包', 'Export ZIP')),
+    h('button.lang', { type: 'button', onclick: () => setLang(getLang() === 'zh' ? 'en' : 'zh'), 'aria-label': getLang() === 'zh' ? 'Switch to English' : '切换到中文' }, getLang() === 'zh' ? 'EN' : '中文'));
+}
+function drawNav() { const { view } = route(); const c = left(); fill(nav, VIEWS.map((v) => h('a', { href: '#/' + v.id, 'aria-current': v === view ? 'page' : null, class: (!S.p && !FREE.has(v.id) ? 'off ' : '') + (v.id === 'chat' ? 'gap' : '') }, h('span', v.name()), c[v.id] ? h('b', c[v.id]) : v.id === 'settings' && !aiReady() ? h('b.warn', '!') : null))); }
+
+let seq = 0;
+async function render() {
+  const my = ++seq; const { view, tab } = route(); prefs.set('tab.' + view.id, tab.id); document.body.dataset.view = view.id; document.body.classList.toggle('has-paper', !!S.p); document.title = `${view.name()} · Paper Writing`;
+  drawTop(); drawNav();
+  const many = view.tabs.length > 1 && (S.p || view.id === 'settings' || view.id === 'home'); tabs.hidden = !many;
+  fill(tabs, view.tabs.map((x) => h('a', { href: `#/${view.id}/${x.id}`, role: 'tab', 'aria-selected': String(x === tab) }, x.name())));
+  if (!S.p && !FREE.has(view.id)) { fill(pane, h('div.empty', h('p', t('先打开一份稿件，再用这里的功能。', 'Open a manuscript first, then use the tools here.')), h('div.row', h('button.main', { type: 'button', onclick: openFolder }, t('打开稿件文件夹', 'Open a manuscript folder')), h('a.btn', { href: '#/home' }, t('其他打开方式', 'Other ways to open'))))); return; }
+  const el = h('div.view'); try { await tab.render(el); } catch (e) { console.error(e); fill(el, h('p.note.bad', t('这一页出错了：', 'This page hit an error: ') + e.message)); }
+  if (my === seq) { const same = pane.dataset.at === view.id + '/' + tab.id; const y = pane.scrollTop; fill(pane, el); pane.dataset.at = view.id + '/' + tab.id; pane.scrollTop = same ? y : 0; }
+}
+
+// ---------- 分栏宽度 ----------
+const setW = (w) => { const v = Math.min(innerWidth - 560, Math.max(320, w)); document.body.style.setProperty('--sheet-w', v + 'px'); return v; };
+if (prefs.get('sheetW')) setW(prefs.get('sheetW'));
+grip.addEventListener('pointerdown', (e) => { grip.setPointerCapture(e.pointerId); const mv = (x) => prefs.set('sheetW', setW(innerWidth - x.clientX)); grip.addEventListener('pointermove', mv); grip.addEventListener('pointerup', () => grip.removeEventListener('pointermove', mv), { once: true }); });
+grip.addEventListener('keydown', (e) => { const d = { ArrowLeft: 40, ArrowRight: -40 }[e.key]; if (d) { e.preventDefault(); prefs.set('sheetW', setW(sheet.offsetWidth + d)); } });
+
+// ---------- 事件 ----------
+addEventListener('hashchange', render);
+on('lang', render); on('project', render); on('render', render); on('ai', drawNav);
+on('edits', () => { drawTop(); drawNav(); }); on('comments', drawNav); on('text', drawTop);
+on('show-sheet', () => { if (sheetHidden()) document.body.classList.add('show-sheet'); });
+on('need-ai', () => modal(t('先接上 AI', 'Connect an AI first'), (close) => [h('p', t('这项功能要用 AI。填一次接口和密钥就行，密钥只存在你的浏览器里。', 'This tool uses AI. Add an address and key once. The key stays in your browser.')), h('div.row.end', h('button.main', { type: 'button', onclick: () => { close(); location.hash = '#/settings/ai'; } }, t('去设置', 'Open Settings')))]));
+on('ask-selection', (s) => { S.sel = s; document.body.classList.remove('show-sheet'); if (location.hash === '#/chat') render(); else location.hash = '#/chat'; });
+addEventListener('beforeunload', () => { flush(); });
+addEventListener('dragover', (e) => e.preventDefault()); addEventListener('drop', (e) => { e.preventDefault(); emit('drop', e.dataTransfer); });
+
+// ---------- 启动 ----------
+document.documentElement.lang = getLang() === 'zh' ? 'zh-CN' : 'en';
+const theme = prefs.get('theme', 'auto'); if (theme !== 'auto') document.documentElement.dataset.theme = theme;
+const last = prefs.get('last'); if (last) { try { await openProject(last); } catch (e) { console.error(e); } }
+mountSheet(sheet); await render();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+let installEvt = null; addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; emit('installable'); });
+export const install = async () => { if (!installEvt) { toast(t('请用浏览器地址栏右侧的“安装”按钮', 'Use the Install button at the right of the address bar')); return; } installEvt.prompt(); installEvt = null; };
+on('install', install);

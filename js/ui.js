@@ -1,0 +1,21 @@
+// 各页面共用的小部件 / Shared widgets
+import { h, t, emit } from './core.js';
+import { runner } from './ai.js';
+
+export const head = (title, desc, ...more) => { const side = more.filter(Boolean); return h('div.head', h('div', h('h2', title), desc && h('p', desc)), side.length ? h('div.row', side) : null); };
+export const btn = (label, onclick, cls = '', more = {}) => h('button', { type: 'button', class: cls, onclick, ...more }, label);
+export const field = (label, input, hint) => h('label.field', h('span', label), input, hint && h('small', hint));
+export const row = (...k) => h('div.row', k);
+export const empty = (msg, ...acts) => h('div.empty', h('p', msg), acts.length ? h('div.row', acts) : null);
+export const tag = (s, kind = '') => h('span.tag', { class: kind }, s);
+/** 状态条 + runner */
+export function task() { const el = h('div.task', { 'aria-live': 'polite' }); const r = runner(el); return { el, run: r.run, stop: r.stop }; }
+export function seg(options, value, onchange, label) {
+  const el = h('div.seg', { role: 'group', 'aria-label': label }, options.map(([v, n]) => h('button', { type: 'button', 'aria-pressed': String(v === value), onclick: () => { for (const b of el.children) b.setAttribute('aria-pressed', String(b.dataset.v === String(v))); onchange(v); }, dataset: { v } }, n)));
+  return el;
+}
+export const check = (label, checked, onchange) => h('label.check', h('input', { type: 'checkbox', checked, onchange: (e) => onchange(e.target.checked) }), h('span', label));
+export const go = (route) => { location.hash = '#/' + route; };
+export const goBtn = (label, route, cls = '') => btn(label, () => go(route), cls);
+export const refresh = () => emit('render');
+export function area(value, oninput, props = {}) { return h('textarea', { rows: 3, ...props, value: value || '', oninput: (e) => oninput(e.target.value) }); }

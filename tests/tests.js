@@ -1,0 +1,101 @@
+// 核心逻辑测试：运行 tools\serve.ps1，再打开 http://localhost:8765/tests/
+import * as L from '../js/latex.js';
+import * as B from '../js/bib.js';
+import * as D from '../js/diff.js';
+import { makeZip, crc32 } from '../js/zip.js';
+import { parseItems } from '../js/ai.js';
+import { locate } from '../js/edits.js';
+import { chunk, verifyQuote } from '../js/pdf.js';
+import { splitLetter } from '../js/views/revise.js';
+import { citeInto } from '../js/views/refs.js';
+import { styleStats } from '../js/views/language.js';
+
+const out = document.getElementById('out'); let pass = 0; let fail = 0;
+const eq = (a, b) => { const x = JSON.stringify(a); const y = JSON.stringify(b); if (x !== y) throw new Error(`got  ${x}\nwant ${y}`); };
+const yes = (v, m) => { if (!v) throw new Error(m || 'expected true'); };
+const test = async (name, fn) => { const p = document.createElement('div'); try { await fn(); pass++; p.className = 'ok'; p.textContent = '✓ ' + name; } catch (e) { fail++; p.className = 'no'; p.textContent = `✗ ${name}\n${e.message}`; } out.append(p); };
+const P = (files, main = 'main.tex') => L.parse(L.flatten(new Map(Object.entries(files)), main));
+
+await test('注释屏蔽后位置不变，\\% 不算注释', () => { const s = 'a 5\\% b % note\nc'; const m = L.maskComments(s); eq(m.length, s.length); eq(m, 'a 5\\% b       \nc'); });
+await test('\\input 展开，位置能换算回原文件', () => {
+  const f = { 'main.tex': 'A\n\\input{sec/one}\nB\n%\\input{sec/two}\n', 'sec/one.tex': 'ONE\n\\input{sec/two}', 'sec/two.tex': 'TWO' }; const x = L.flatten(new Map(Object.entries(f)), 'main.tex');
+  eq(x.text, 'A\nONE\nTWO\nB\n%\\input{sec/two}\n'); eq(L.toFile(x, x.text.indexOf('TWO') + 1), { file: 'sec/two.tex', pos: 1 }); const b = L.toFile(x, x.text.indexOf('B')); eq(f[b.file][b.pos], 'B'); eq(L.toDoc(x, 'sec/one.tex', 0), x.text.indexOf('ONE'));
+});
+await test('循环 \\input 不会卡死，缺文件会报告', () => { const x = L.flatten(new Map([['a.tex', 'x\\input{b}'], ['b.tex', 'y\\input{a}\\input{nope}']]), 'a.tex'); yes(x.text.startsWith('xy')); eq(x.missing, ['nope']); });
+await test('章节编号、层级和段落', () => {
+  const d = P({ 'main.tex': '\\documentclass{article}\\title{T \\thanks{x} Y}\\begin{document}\\begin{abstract}\nThis is the abstract text here.\n\\end{abstract}\n\\section{One}\nFirst paragraph is long enough.\n% a comment line\nstill the same paragraph here.\n\n\\begin{figure}\nignored words in the figure\n\\end{figure}\nSecond paragraph is also long enough.\n\\subsection{Sub $x$}\nThird paragraph is long enough too.\n\\section*{Thanks}\nNobody in particular, thank you all.\n\\end{document}' });
+  eq(d.title, 'T Y'); eq(d.sections.map((s) => [s.num, s.title]), [['', 'Abstract'], ['1', 'One'], ['1.1', 'Sub x'], ['', 'Thanks']]); eq(d.paras.length, 5); yes(d.paras[1].text.includes('still the same')); eq(L.sectionParas(d, d.sections[1]).length, 3); eq(L.sectionParas(d, d.sections[1], false).length, 2);
+});
+await test('引用、标签、图表', () => { const d = P({ 'main.tex': '\\begin{document}See~\\cite{a, b} and \\citep[p.~3]{c}, Fig.~\\ref{fig:x}.\n\\begin{figure*}\\includegraphics[width=1cm]{f/x.pdf}\\caption{A {nested} cap}\\label{fig:x}\\end{figure*}\\end{document}' }); eq(d.cites.flatMap((c) => c.keys), ['a', 'b', 'c']); eq(d.refs.map((r) => r.key), ['fig:x']); eq([d.floats[0].caption, d.floats[0].label, d.floats[0].images[0]], ['A nested cap', 'fig:x', 'f/x.pdf']); });
+await test('读出各种写法的批注', () => {
+  const s = ['\\newcommand{\\ab}[1]{{\\color{cyan}[\\bf Ann: #1]}}', '% {\\color{red} Bob: Please expand this ``part".}', '% {\\color{blue}[Symbol not defined!! Define it in II-A.]}', '%{\\color{red} Bob: Unclosed brace comment, e.g., with more', '% ', '% a second line of the same comment', 'Text. \\ab{check this number}', '% \\renewcommand{\\x}{0.95}', '% \\begin{figure}[t]', '% Lee: define it first', '% just an ordinary remark', 'Sentence here. % {\\color{red} Kim: cite something}'].join('\n');
+  const c = L.findComments(s); eq(c.map((x) => x.who), ['Bob', '', 'Bob', 'Ann', 'Lee', 'Kim']); eq(c[0].text, 'Please expand this "part".'); eq(c[1].text, 'Symbol not defined!! Define it in II-A.'); yes(c[2].text.endsWith('a second line of the same comment'), c[2].text); eq(c[3].text, 'check this number');
+});
+await test('跨多行的 TODO，\\ref 保持原样', () => { const c = L.findComments('x\n% TODO(author): confirm that (i) the\n%   update in Sec.~\\ref{sec:a} is\n%   final.\n% TODO: next one here\n\\section{A}'); eq(c.map((x) => [x.who, x.text]), [['TODO', 'confirm that (i) the update in Sec.~\\ref{sec:a} is final.'], ['TODO', 'next one here']]); });
+await test('断句不会被 e.g.、Fig.、小数和公式骗到', () => { const s = 'We use MUSIC, e.g., in Fig. 3 at 3.5 dB. It works ($a. B$ holds). See Smith et al. for more! 中文一句。再来一句。'; eq(L.sentences(s).map((x) => x.text), ['We use MUSIC, e.g., in Fig. 3 at 3.5 dB.', 'It works ($a. B$ holds).', 'See Smith et al. for more!', '中文一句。', '再来一句。']); for (const x of L.sentences(s)) eq(s.slice(x.from, x.to), x.text); });
+await test('去掉 LaTeX 命令', () => eq(L.detex('The \\textbf{gain} is $3$~dB~\\cite{a}, see Eq.~\\eqref{e}, 5\\% more.'), 'The gain is x dB, see Eq. 1, 5% more.'));
+await test('BibTeX：大小写、嵌套花括号、引号、重音', () => {
+  const b = B.parseBib('% c\n@Article{K1, title={A {DOA} Study}, DOI={10.1/ABC}, author={M{\\"u}ller, J. and Li Chen}, year=2020, pages = "1--9" }\n@comment{x}\n@misc{K2,\n title = "Two, {T}hree",\n year = {2021}\n}'); eq(b.map((x) => x.key), ['K1', 'K2']); eq([b[0].title, b[0].doi, b[0].pages, b[0].authors], ['A DOA Study', '', '1–9', [{ family: 'Müller', given: 'J.' }, { family: 'Chen', given: 'Li' }]]); eq(b[1].title, 'Two, Three');
+  const x = B.parseBib('@article{a,doi={https://doi.org/10.1109/TAP.1986.1143830},title={t}}')[0]; eq(x.doi, '10.1109/tap.1986.1143830');
+});
+await test('写出的 BibTeX 能再读回来', () => { const x = { type: 'journal-article', title: 'A & B: 50% off', authors: [{ family: 'Roy', given: 'R.' }], venue: 'IEEE T', volume: '3', number: '', pages: '1-9', year: '1990', doi: '10.1109/29.32276' }; const k = B.makeKey(x, new Set(['roy1990'])); const b = B.parseBib(B.toBibtex(x, k))[0]; eq([b.key, b.title, b.year, b.doi, b.pages], [k, 'A & B: 50% off', '1990', '10.1109/29.32276', '1–9']); });
+await test('标题相似度', () => { yes(B.similar('Multiple emitter location and signal parameter estimation', 'Multiple Emitter Location and Signal Parameter Estimation.') > 0.98); yes(B.similar('Deep DOA estimation', 'A survey of graph databases') < 0.4); });
+await test('词级对比能还原两边', () => { for (const [a, b] of [['the quick brown fox', 'the slow brown fox jumps'], ['', 'x'], ['abc def', ''], ['Use $T$ sample', 'Use a sample of $T$ points'], ['中文句子一', '中文的句子二']]) { const o = D.diffWords(a, b); eq(o.filter((x) => x[0] <= 0).map((x) => x[1]).join(''), a); eq(o.filter((x) => x[0] >= 0).map((x) => x[1]).join(''), b); } });
+await test('随机改动 200 次：“找到 / 改成”清单演算后都等于新稿', () => {
+  let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; }; const W = 'the array signal noise model error we show that results improve with data and training $x$ \\cite{a}'.split(' '); const line = () => Array.from({ length: 5 + rnd(60) }, () => W[rnd(W.length)]).join(' ') + '.';
+  for (let i = 0; i < 200; i++) { const a = Array.from({ length: 3 + rnd(20) }, () => (rnd(4) ? line() : '')); const b = a.slice(); for (let k = 0; k < 1 + rnd(5); k++) { const j = rnd(b.length || 1); const op = rnd(4); if (op === 0) b.splice(j, 0, line()); else if (op === 1 && b.length > 1) b.splice(j, 1); else if (b[j]) { const w = b[j].split(' '); w[rnd(w.length)] = 'CHANGED' + k; if (op === 3) w.splice(rnd(w.length), 2); b[j] = w.join(' '); } } const r = D.editSteps(a.join('\n'), b.join('\n')); yes(r.ok, `case ${i}`); }
+});
+await test('ZIP 结构和校验值', async () => { eq(crc32(new TextEncoder().encode('123456789')), 0xcbf43926); const z = makeZip([{ name: '图/a.txt', data: 'hello' }, { name: 'b.bin', data: new Uint8Array([1, 2, 3]) }]); const u = new DataView(await z.arrayBuffer()); eq(u.getUint32(0, true), 0x04034b50); eq(u.getUint32(u.byteLength - 22, true), 0x06054b50); eq(u.getUint16(u.byteLength - 12, true), 2); const at = u.getUint32(u.byteLength - 6, true); eq(u.getUint32(at, true), 0x02014b50); });
+await test('解析 AI 回答：LaTeX 反斜杠原样保留，没写完的丢掉', () => { const x = parseItems('hi <edit p="P12" cat="a"><old>\\frac{a}{b} < \\nu \\cite{x}</old><new>\\beta &  y</new><why>w</why></edit>\n<edit p="13"><old>cut', 'edit'); eq(x, [{ p: 'P12', cat: 'a', old: '\\frac{a}{b} < \\nu \\cite{x}', new: '\\beta &  y', why: 'w' }]); eq(parseItems('<s><b>1</b><b>2</b></s>', 's'), [{ b: ['1', '2'] }]); });
+await test('定位原句：换行不同也能找到，多处取最近的', () => { eq(locate('a b\n c d. a b c d.', 'a b c d.', 99), { from: 10, to: 18, count: 1 }); eq(locate('x a\n  b y', 'a b').from, 2); eq(locate('foo bar foo', 'foo', 9).from, 8); eq(locate('abc', 'zzz'), null); eq(locate('one two\n% note\nthree four', 'one two three'), { from: 0, to: 20, count: 1, masked: true }); });
+await test('PDF 分块带页码，引文核对能纠正页码、识破编造', () => { const pages = ['Intro text about arrays. '.repeat(80), 'The error drops to 0.8 degrees at 0 dB. '.repeat(3)]; const c = chunk(pages); yes(c.length > 1); eq(c.at(-1).page, 2); eq(verifyQuote('error drops to 0.8 degrees', pages, 1), 2); eq(verifyQuote('error rises to 9 degrees overall', pages, 1), null); });
+await test('拆分审稿信', () => { const x = splitLetter('Dear authors,\n\nReviewer 1\n1. The novelty is not clear to me.\ncontinued here\n2. Figure 3 is unreadable, fix it.\n\nReviewer #2:\n- Please add a comparison with X.'); eq(x.map((y) => y.who), ['Reviewer 1', 'Reviewer 1', 'Reviewer #2']); yes(x[0].text.endsWith('continued here')); });
+await test('插入引用的位置', () => { eq(citeInto('It is known.', 'k'), 'It is known~\\cite{k}.'); eq(citeInto('It is known~\\cite{a}.', 'k'), 'It is known~\\cite{a,k}.'); eq(citeInto('It is known~\\cite{k}.', 'k'), 'It is known~\\cite{k}.'); eq(citeInto('众所周知。', 'k'), '众所周知~\\cite{k}。'); });
+await test('文风统计', () => { const s = styleStats('We show that the error is reduced by our method. The array was calibrated before each run.'); eq(s.avg, 9); yes(s.passive > 0 && s.we > 0); });
+
+// ---------- 集成：导入 → 排队 → 接受 → 退回 → 打包 ----------
+import * as ST from '../js/store.js';
+import * as E from '../js/edits.js';
+import { runRules } from '../js/rules.js';
+import { makePptx } from '../js/pptx.js';
+import { letterIssues } from '../js/views/revise.js';
+import { disclosure } from '../js/views/submit.js';
+const blob = (s) => new Blob([s]); const keep = localStorage.getItem('pw.last');
+const MAIN = '\\documentclass{article}\r\n\\newcommand{\\lee}[1]{{\\color{red}[Lee: #1]}}\r\n\\begin{document}\r\n\\section{One}\r\nThe gain is $3$~dB at low SNR~\\cite{a}. We like it very much indeed.\r\n% {\\color{red} Lee: say more here}\r\nAnother sentence follows the note.\r\n\\input{two}\r\n\\bibliography{r}\r\n\\end{document}\r\n';
+const mk = () => ST.importFiles([{ path: 'p/main.tex', blob: blob(MAIN) }, { path: 'p/two.tex', blob: blob('\\section{Two}\nThe the method works on all arrays, see Fig.~\\ref{nope}.\n') }, { path: 'p/r.bib', blob: blob('@article{a, title={Alpha beta gamma}, author={X, Y}, journal={J}, year={2020}}\n@article{z, title={Never cited work}, author={X, Y}, journal={J}, year={2020}}') }, { path: 'p/main.aux', blob: blob('x') }, { path: 'p/fig/x.png', blob: blob('png') }], { name: 'test' });
+await test('导入：认出主稿件、批注、子文件，忽略编译垃圾', async () => { const p = await mk(); eq(p.main, 'main.tex'); eq(p.files.map((f) => f.path), ['main.tex', 'two.tex', 'r.bib', 'fig/x.png']); eq(p.comments.map((c) => [c.who, c.text, c.sec]), [['Lee', 'say more here', 'one']]); eq(ST.doc().sections.map((s) => s.title), ['One', 'Two']); eq(ST.bib().length, 2); eq(ST.pullComments(), 0); });
+await test('接受 → 写进工作稿并记账；退回 → 完全还原；原稿始终不变', () => {
+  const p = ST.S.p; const f = ST.file('main.tex'); const before = f.text; const [e] = E.queue([{ old: 'We like it very much indeed.', new: 'It is stable.', task: '润色', why: 'w' }]); eq(E.pending().length, 1); yes(E.accept(e)); eq(e.state, 'accepted'); eq(E.pending().length, 0); yes(f.text.includes('It is stable.') && !f.text.includes('very much')); eq(p.log.filter((l) => l.kind === 'accept').length, 1); eq(f.orig, before); E.undo(e); eq(f.text, before); eq(e.state, 'todo'); eq(p.log.filter((l) => l.kind === 'accept').length, 0); E.reject(e);
+});
+await test('改动跨子文件时写回正确的文件', () => { const [e] = E.queue([{ old: 'The the method works on all arrays,', new: 'The method works on the arrays we tested,' }]); eq(e.file, 'two.tex'); E.accept(e); yes(ST.file('two.tex').text.includes('we tested, see Fig.')); eq(ST.changed().map((x) => x.path), ['two.tex']); E.undo(e); E.reject(e); });
+await test('句子中间夹着批注：能改，批注不丢', () => { const f = ST.file('main.tex'); const b = f.text; const [e] = E.queue([{ old: 'We like it very much indeed. Another sentence follows the note.', new: 'One sentence now.' }]); eq(e.state, 'todo'); E.accept(e); yes(f.text.includes('One sentence now.\n% {\\color{red} Lee: say more here}\n'), f.text); E.undo(e); eq(f.text, b); E.reject(e); });
+await test('把关：假数字、假引用、丢引用、丢标签、花括号', () => { const o = 'The gain is $3$~dB at low SNR~\\cite{a} \\label{q}.'; eq(E.guard(o, o).length, 0); eq(E.guard(o, 'The gain is $47$~dB at low SNR~\\cite{a} \\label{q}.').length, 1); eq(E.guard(o, 'The gain is $3$~dB at low SNR~\\cite{a,ghost} \\label{q}.').length, 1); eq(E.guard(o, 'The gain is $3$~dB.').length, 2); eq(E.guard(o, o + '}').length, 1); });
+await test('原文里没有的句子不会被乱改', () => { const [e] = E.queue([{ old: 'This was never in the paper.', new: 'x' }]); eq(e.state, 'lost'); });
+await test('规则体检抓到已知问题', () => { const s = runRules().map((x) => x.text + x.hits.map((y) => y[2]).join()).join('\n'); for (const k of ['nope', 'z', 'The the']) yes(s.includes(k), k + '\n' + s); });
+await test('打包：换行符还原，图片也在', async () => { const u = new TextDecoder().decode(await (await ST.zipBlob()).arrayBuffer()); yes(u.includes(MAIN)); yes(u.includes('fig/x.png')); });
+await test('回复信：没改却说改了会被指出来', () => { const c = { reply: 'We have revised the section accordingly.', status: 'done' }; eq(letterIssues(c, []).length, 1); eq(letterIssues(c, [{}]).length, 0); });
+await test('披露声明如实写数量', () => { yes(disclosure({ log: [], edits: [] }, false).startsWith('No generative AI')); const s = disclosure({ log: [{ kind: 'run', model: 'm1', task: '润色' }], edits: [{ state: 'accepted', task: '润色', sec: '1 One' }, { state: 'rejected', task: '润色' }] }, false); yes(s.includes('proposed 2 edits') && s.includes('accepted 1') && s.includes('language editing'), s); });
+await test('pptx 各部分都是合法 XML', async () => { const b = makePptx([{ title: 'A & <B>', bullets: ['x'], notes: 'n' }, { title: '二', bullets: ['0.8° & "q"'], notes: 'a\nb' }]); const s = new TextDecoder().decode(await b.arrayBuffer()); const xs = s.match(/<\?xml[\s\S]*?(?=PK\x03\x04|PK\x01\x02)/g); yes(xs.length > 15); for (const x of xs) yes(!new DOMParser().parseFromString(x, 'application/xml').querySelector('parsererror'), x.slice(0, 200)); });
+await ST.removeProject(ST.S.p.id); if (keep) localStorage.setItem('pw.last', keep);
+
+// ---------- 文件夹读写：用浏览器的私有文件系统代替真实文件夹 ----------
+import { projects, contents, frontmatter } from '../js/vault.js';
+import { today } from '../js/core.js';
+const opfs = await navigator.storage.getDirectory(); try { await opfs.removeEntry('pwtest', { recursive: true }); } catch { /* 没有就算了 */ }
+const base = await opfs.getDirectoryHandle('pwtest', { create: true }); if (!FileSystemHandle.prototype.requestPermission) FileSystemHandle.prototype.requestPermission = async () => 'granted'; if (!FileSystemHandle.prototype.queryPermission) FileSystemHandle.prototype.queryPermission = async () => 'granted';
+const put = async (path, s) => { let d = base; const ps = path.split('/'); for (const x of ps.slice(0, -1)) d = await d.getDirectoryHandle(x, { create: true }); const w = await (await d.getFileHandle(ps.at(-1), { create: true })).createWritable(); await w.write(s); await w.close(); };
+const list = async (d, pre = '') => { const o = []; for await (const [n, hd] of d.entries()) { if (hd.kind === 'file') o.push(pre + n); else o.push(...await list(hd, pre + n + '/')); } return o.sort(); };
+const cat = async (d, n) => (await (await d.getFileHandle(n)).getFile()).text();
+await put('paper/main.tex', MAIN); await put('paper/two.tex', '\\section{Two}\nSome words in the second file here.\n'); await put('paper/r.bib', ''); await put('paper/fig/x.png', 'png');
+await test('从文件夹打开，单文件改动存成“_改_日期”，重名自动编号，原稿不动', async () => {
+  const dir = await base.getDirectoryHandle('paper'); await ST.importDir(dir); eq(ST.S.p.hasDir, true); ST.setText('main.tex', ST.file('main.tex').text.replace('We like', 'We love')); await ST.saveCopy(); await ST.saveCopy(); const n = `main_改_${today()}`; const fs = await list(dir); yes(fs.includes(n + '.tex') && fs.includes(n + '_2.tex'), fs.join()); eq(await cat(dir, 'main.tex'), MAIN); eq(await cat(dir, n + '.tex'), MAIN.replace('We like', 'We love'));
+});
+await test('改了多个文件就存成新文件夹，图片一起带上', async () => { const dir = await base.getDirectoryHandle('paper'); ST.setText('two.tex', '\\section{Two}\nChanged.\n'); await ST.saveCopy(); const d = await dir.getDirectoryHandle(`改稿_${today()}`); eq(await list(d), ['fig/x.png', 'main.tex', 'r.bib', 'two.tex']); eq(await cat(d, 'two.tex'), '\\section{Two}\nChanged.\n'); eq(await cat(dir, 'two.tex'), '\\section{Two}\nSome words in the second file here.\n'); });
+await ST.removeProject(ST.S.p.id);
+await test('读科研工作台的库：项目、稿件、文献笔记、PDF', async () => {
+  await put('vault/科研/项目/测向/测向.md', '---\ntype: project\nkind: 论文\nstage: 论文写作\nstatus: 进行中\nnext: "改引言"\n---\n# 测向'); await put('vault/科研/项目/测向/写作/v1/main.tex', MAIN); await put('vault/科研/项目/测向/写作/v1/two.tex', 'no class here'); await put('vault/科研/项目/测向/文献/A 2020.md', '---\ntype: literature\ndoi: 10.1109/29.32276\ncitekey: roy1989\ntags:\n  - a\n  - b\n---\n# ESPRIT paper\n\n正文'); await put('vault/科研/项目/测向/文献/A 2020.pdf', 'x'); await put('vault/科研/项目/测向/图片/f.pdf', 'x');
+  const ps = await projects(await base.getDirectoryHandle('vault')); eq(ps.map((p) => [p.name, p.stage, p.next]), [['测向', '论文写作', '改引言']]); const c = await contents(ps[0]); eq(c.drafts.map((x) => x.path), ['测向/写作/v1/main.tex']); eq(c.notes.map((x) => [x.title, x.citekey, x.text]), [['ESPRIT paper', 'roy1989', '# ESPRIT paper\n\n正文']]); eq(c.pdfs.map((x) => x.name), ['A 2020.pdf']); eq(frontmatter('---\ntags:\n  - a\n  - b\n---\nx').data.tags, ['a', 'b']);
+});
+await opfs.removeEntry('pwtest', { recursive: true }); if (keep) localStorage.setItem('pw.last', keep);
+
+document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`; window.__tests = { pass, fail };

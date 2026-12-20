@@ -1,0 +1,87 @@
+# Paper Writing · 论文写作
+
+打开 LaTeX 稿件，把导师意见、AI 改法、参考文献核对和投稿前检查放在一处。**AI 只提修改，每一处都要你点“接受”才会写进去，原稿始终不动。**
+
+**在线使用：<https://unclesam-13.github.io/paper_writing/>**（建议用 Edge 或 Chrome）
+
+[English below](#english)
+
+## 怎么开始
+
+1. 打开上面的网址，点“打开稿件文件夹”，选你的 LaTeX 文件夹。想先试试，就点“看示例稿件”。
+2. 到“设置 → AI 接口”，选服务商，填密钥和模型，点“测试连接”。不填也能用标了 ◇ 的功能。
+3. 改完点右上角“存成新副本”。只改了一个文件，会在旁边存成 `main_改_日期.tex`；改了多个文件，会存成 `改稿_日期` 文件夹。也可以“导出压缩包”，上传到 Overleaf。
+
+## 能做什么
+
+◇ 表示不需要 AI。
+
+| 页面 | 功能 |
+|---|---|
+| 稿件 | ◇ 读分文件稿件（`\input`）；◇ 自动读出稿子里的批注和 TODO；◇ 导入科研工作台（Obsidian）里的稿件和文献；◇ 网页内编辑，带 LaTeX 高亮 |
+| 返修 | 意见整理成路线图，每条选策略；AI 给“原文 → 改成”，逐条接受；◇ 新旧稿红绿对比；◇ 导出“找到 / 改成”清单；核实“说改了”是否真改了；起草回复信，检查漏答 |
+| 论证 | 动笔前逐章提问；多视角提问补提纲；本节目标；反向提纲；论断强度检查和论断账本；◇ 待补清单 |
+| 文献 | ◇ 导入 PDF；◇ 核对参考文献是否存在、信息对不对、有没有撤稿、预印本有没有正式版；找缺引用的句子，自动写 `\cite` 并补 `.bib`；核对原文是否支持你的话；跨文献问答带页码；找文献间的矛盾 |
+| 审稿 | 多个审稿人分别评审再汇总；按目标期刊和严格度评审；唱反调；只提问不给答案 |
+| 语言 | 分类校对；◇ 查空话和 AI 腔；中文草稿转英文段落；标题和摘要备选；句型库；学习你的文风 |
+| 投稿 | ◇ 规则体检（缩写、引用、图表、交叉引用、遗留批注）；期刊指南变检查清单；◇ AI 使用记录和披露声明；选期刊；组会幻灯片（可编辑的 .pptx，带讲稿） |
+
+## 怎么防止 AI 乱来
+
+- AI 给的每处修改都先排队，由你决定。接受之后也能退回。
+- 每处修改都在本机再查一遍：出现原文没有的数字、`.bib` 里没有的引用、丢了引用或标签、花括号不配对，都会标出来。
+- AI 引用的原话要能在稿子或 PDF 里找到，找不到就明确标出，或者直接丢弃。页码也会核对。
+- 缺材料时写 `[TO ADD: …]`，不编造。
+
+这些检查拦不住所有错误。用之前请自己读一遍。
+
+## 数据和隐私
+
+- 没有服务器，没有统计代码。稿件、意见、PDF 文字和密钥都存在你自己的浏览器里。
+- 用 AI 功能时，相关的稿件和文献段落会发给**你选的 AI 服务商**。
+- 核对文献、找文献和选期刊时，标题或关键词会发给 Crossref 和 OpenAlex。
+- 清除浏览器数据会删掉保存的进度，请定期“存成新副本”。
+
+能直接从网页调用的 AI 服务：DeepSeek、OpenAI、Claude、通义千问、硅基流动、Kimi，以及本机的 Ollama 或 LM Studio（要在它们的设置里允许跨域访问）。
+
+## 已知限制
+
+- 直接读写文件夹需要 Edge 或 Chrome。其他浏览器会改成选文件和下载压缩包。
+- 新旧稿对比显示在网页里，可以打印成 PDF，但不是 latexdiff 那种排版后的对比稿。
+- 扫描版 PDF 读不出文字。
+- Crossref 和 OpenAlex 没收录的文献（不少中文文献、书和会议论文）会显示“没查到”，不代表是假的。
+- OpenAlex 不填密钥时每天的免费次数有限。
+
+## 在自己电脑上运行
+
+不需要安装任何东西，也没有构建步骤。在 Windows 上：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\serve.ps1
+```
+
+然后打开 <http://localhost:8765>。自动测试在 <http://localhost:8765/tests/>。
+
+## 思路来源
+
+功能设计参考了这些项目的公开思路，代码和提示词都是重新写的：[academic-research-skills](https://github.com/Imbad0202/academic-research-skills)、[claude-scholar](https://github.com/Galaxy-Dawn/claude-scholar)、[academic-research-plugin](https://github.com/JeanDiable/academic-research-plugin)、[paper-qa](https://github.com/Future-House/paper-qa)、[STORM](https://github.com/stanford-oval/storm)、[gpt_academic](https://github.com/binary-husky/gpt_academic)、[PaperDebugger](https://arxiv.org/abs/2512.02589)、[Jenni](https://docs.jenni.ai/docs/ai-tools/reviews/)、[Paperpal](https://paperpal.com/manuscript-check)、[Thesify](https://www.thesify.ai/reviewer)、[Writefull](https://blog.writefull.com/the-sentence-palette-just-got-three-times-bigger/)。
+
+读 PDF 用的是 [PDF.js](https://mozilla.github.io/pdf.js/)（Apache-2.0），第一次用时从 CDN 下载固定版本并校验指纹。
+
+---
+
+## English
+
+Open a LaTeX manuscript and handle supervisor comments, AI edits, reference checks and pre-submission checks in one place. **The AI only proposes. Nothing goes in until you accept it, and your original files are never touched.**
+
+**Use it online: <https://unclesam-13.github.io/paper_writing/>** (Edge or Chrome recommended)
+
+1. Click “Open a manuscript folder”, or try the sample.
+2. In Settings → AI service, choose a provider, then add a key and a model. Comparison, rule checks, reference checks and the editor work without AI.
+3. Click “Save a new copy” when done, or export a ZIP for Overleaf.
+
+What it covers: comment roadmap and strategies, sentence-level edits with accept and undo, version comparison, find/replace lists, verification of claimed changes, reply letters, planning interviews, section goals, reverse outlines, a claim ledger, reference and retraction checks, missing citations, claim-to-source comparison, questions across PDFs with page numbers, simulated reviewers, proofreading, style matching, a phrase bank, Chinese notes to English, journal checklists, an AI-use log with a disclosure statement, journal search and editable slides.
+
+Privacy: there is no server and no analytics. Manuscripts, PDF text and your key stay in your browser. Relevant passages go to the AI provider you choose; titles and keywords go to Crossref and OpenAlex when you look up literature.
+
+To run it locally, serve this folder with any static web server, for example `tools\serve.ps1` on Windows. There is no build step.

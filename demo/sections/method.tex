@@ -1,0 +1,17 @@
+\section{Proposed Method}
+\label{sec:method}
+% Lee: Please define the SNR before using it in the experiments.
+Let $\mathbf{x}(t)\in\mathbb{C}^{M}$ denote the array snapshot at time $t$. The received signal is
+\begin{equation}
+\mathbf{x}(t)=\mathbf{a}(\theta)s(t)+\mathbf{n}(t),
+\label{eq:model}
+\end{equation}
+where $\mathbf{a}(\theta)$ is the steering vector and $\mathbf{n}(t)$ is the noise.
+
+\subsection{Consistency Term}
+We add a penalty that keeps the prediction stable under small phase perturbations. The loss is
+\begin{equation}
+\mathcal{L}=\mathcal{L}_{\mathrm{CE}}+\lambda\mathcal{L}_{\mathrm{con}}.
+\label{eq:loss}
+\end{equation}
+The weight $\lambda$ is set to $0.1$ in all experiments.

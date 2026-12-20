@@ -1,0 +1,47 @@
+% Sample manuscript for trying out the app. The text, numbers and one reference are made up.
+% 示例稿件，仅供试用。正文、数据和其中一条参考文献都是编造的。
+\documentclass[journal]{IEEEtran}
+\usepackage{amsmath,amssymb,graphicx,color}
+\newcommand{\lee}[1]{{\color{cyan}[\bf Lee: #1]}}
+\title{Robust Direction Finding with Small Training Sets}
+\author{A. Author and B. Author}
+\begin{document}
+\maketitle
+\begin{abstract}
+Direction-of-arrival (DOA) estimation is a pivotal task in array processing. Deep networks achieve remarkable accuracy but need a large number of labeled snapshots. We present a training scheme that reduces the labeled data by a factor of four. Simulations show that the root-mean-square error stays below one degree.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+Direction-of-arrival (DOA) estimation plays a crucial role in radar, sonar and wireless communication. Subspace methods such as MUSIC~\cite{Schmidt1986} and ESPRIT~\cite{Roy1989} resolve closely spaced sources when the noise is white and the array is calibrated.
+
+Recently, learning-based estimators have attracted significant attention. They outperform all classical methods in every scenario. However, training requires many labeled snapshots, which are expensive to collect in the field. Small changes of the input can mislead deep classifiers~\cite{Goodfellow2015}.
+
+In this paper we propose a data-efficient training scheme. It is worth noting that our method doesn't need extra hardware. % {\color{red} Lee: The contribution is vague. Please list two or three concrete contributions here.}
+
+\input{sections/method}
+
+\section{Experiments}
+\label{sec:exp}
+We use a uniform linear array with eight elements. The SNR ranges from $-10$~dB to $20$~dB. Table~\ref{tab:rmse} lists the results. The proposed scheme reaches an RMSE of $0.8$ degrees with 500 labeled samples. A previous study reported similar behaviour for for coprime arrays~\cite{Harrow2021}.
+
+\begin{table}[t]
+\caption{RMSE in degrees at 0 dB SNR}
+\label{tab:rmse}
+\centering
+\begin{tabular}{lcc}
+Method & 500 samples & 2000 samples \\
+Baseline & 1.9 & 0.9 \\
+Proposed & 0.8 & 0.7 \\
+\end{tabular}
+\end{table}
+
+The improvement is caused by the consistency term. The modelling error of the array is ignored, and the modeling choice follows Section~\ref{sec:method}.
+
+\section{Conclusion}
+% {\color{red} Lee: This section repeats the abstract. Keep it to one paragraph and state the limitations.}
+We have presented a training scheme for DOA estimation with few labels. The scheme works for any array geometry. [TO ADD: results on measured data]
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+\end{document}
