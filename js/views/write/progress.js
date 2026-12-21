@@ -31,6 +31,7 @@ function boardPart(w, tk, redraw) {
   const st = (s) => (w.sec[s.key] ||= {}); const late = (s) => st(s).due && st(s).due < today() && st(s).status !== 'final';
   const card = (s) => { const x = st(s); const b = budgetOf(w, s); return h('article.card.kb-card', { draggable: 'true', ondragstart: (e) => { if (/^(INPUT|SELECT)$/.test(e.target.tagName)) { e.preventDefault(); return; } drag = s.key; e.dataTransfer.effectAllowed = 'move'; } },
     h('header', h('strong', secName(s)), late(s) && tag(t('过期了', 'Overdue'), 'bad')), h('small', b ? t(`${secWords(s)} / ${b} 词`, `${secWords(s)} / ${b} words`) : t(`${secWords(s)} 词`, `${secWords(s)} words`)),
+    x.todo ? h('small', { style: { color: 'var(--amber)' } }, t('还缺：', 'Missing: ') + x.todo) : null,
     h('input', { type: 'text', value: x.owner || '', placeholder: t('负责人', 'Owner'), 'aria-label': t('负责人', 'Owner'), oninput: (e) => { x.owner = e.target.value; touch(); } }), h('input', { type: 'date', value: x.due || '', 'aria-label': t('截止日期', 'Due date'), onchange: (e) => { x.due = e.target.value; touch(); redraw(); } }),
     h('select', { value: x.status || 'outline', 'aria-label': t('状态', 'Status'), onchange: (e) => { x.status = e.target.value; touch(); redraw(); } }, STATUS().map(([v, n]) => h('option', { value: v }, n)))); };
   const n = (v) => secs.filter((s) => (st(s).status || 'outline') === v).length;

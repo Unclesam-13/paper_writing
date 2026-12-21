@@ -84,7 +84,8 @@ import { makePaper, TEMPLATES } from '../js/templates.js';
 import * as RD from '../js/readers.js';
 import { makeDocx, mathText } from '../js/docx.js';
 import { task as jobTask, running } from '../js/jobs.js';
-import { W, insertInto, pointLines } from '../js/views/write/common.js';
+import { W, insertInto, pointLines, paraKey, rewritePara, freshKey } from '../js/views/write/common.js';
+import { refsAt, parseAuthors, sameTitle } from '../js/views/write/split.js';
 import { symbolsOf, abbrevsOf, zhChecks } from '../js/views/write/norms.js';
 import { parseRefs, planRefs } from '../js/views/write/read.js';
 import { vaultNote } from '../js/views/write/progress.js';
@@ -141,6 +142,23 @@ await test('起草：段落插在对应要点下面并保持顺序；没有要�
   W().vault = '测向'; W().sec.method = { status: 'draft', owner: 'Ann', due: '2027-01-05' }; const note = vaultNote(W()); for (const k of ['type: draft', 'project: "[[测向]]"', 'status: 大纲', 'generator: paper-writing', '- [ ] 修改：「1 Method」（Ann） 📅 2027-01-05', '- [ ] 写完初稿：「2 Results」']) yes(note.includes(k), k + '\n' + note);
   await new Promise((r) => setTimeout(r, 80)); const n0 = W().snaps.length; const s1 = await snapshot('a'); const keepText = ST.file('main.tex').text; ST.setText('main.tex', keepText + '% x\n'); await restore(s1); eq(ST.file('main.tex').text, keepText); eq(W().snaps.length, n0 + 2);
   await ST.removeProject(ST.S.p.id);
+});
+await test('拆文章：找参考文献开头、拆作者名', () => {
+  const s = `[page 1]\nIntroduction\nWe cite references here and there in the text. ${'Body text. '.repeat(60)}\n\n[page 9]\nREFERENCES\n[1] H. Krim and M. Viberg, Two decades...`; const at = refsAt(s); yes(at > 0 && s.slice(at).trim().startsWith('REFERENCES'), String(at)); eq(refsAt('References\n[1] too early in the text'), -1);
+  yes(sameTitle('Two decades of array signal processing research: the parametric approach', 'Two decades of array signal processing research')); yes(!sameTitle('Deep learning', 'Deep learning for DOA estimation')); yes(!sameTitle('Array processing with sparse priors', 'Array processing with sparse priors and missing data revisited for radar'));
+  eq(parseAuthors('Krim, H.; Viberg, M.'), [{ family: 'Krim', given: 'H.' }, { family: 'Viberg', given: 'M.' }]); eq(parseAuthors('Hamid Krim and Mats Viberg'), [{ family: 'Krim', given: 'Hamid' }, { family: 'Viberg', given: 'Mats' }]);
+});
+await test('拆文章：按新要点改写一段，段中批注不丢；接受以后这段的指纹跟着更新', async () => {
+  await ST.createProject('split-test', [{ path: 'main.tex', text: '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nArrays are used widely in radar~\\cite{a}.\n% {\\color{red} Ann: shorten}\nThey need many snapshots.\n\n\\section{Method}\nWe estimate angles with a small network trained on few labels.\n\\end{document}\n' }]);
+  const p = ST.doc().paras.find((x) => x.plain.includes('Arrays')); const key = paraKey(p); yes(key.startsWith('Arrays are used'), key);
+  const oldFetch = window.fetch; const oldAi = localStorage.getItem('pw.ai'); let sent = '';
+  localStorage.setItem('pw.ai', JSON.stringify({ provider: 'local', base: 'http://localhost:1/v1', model: 'mock' }));
+  window.fetch = async (url, opt) => { sent = JSON.parse(opt.body).messages[1].content; const text = '<para>Arrays matter in radar~\\cite{a}, but they need many snapshots.</para><why>合成一句。</why>'; return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } }); };
+  try {
+    const [e] = await rewritePara(key, 'Say it in one sentence'); yes(!sent.includes('Ann: shorten'), sent); eq(e.old, 'Arrays are used widely in radar~\\cite{a}.\nThey need many snapshots.'); eq(e.flags, []); yes(E.accept(e));
+    eq(ST.file('main.tex').text, '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nArrays matter in radar~\\cite{a}, but they need many snapshots.\n% {\\color{red} Ann: shorten}\n\n\\section{Method}\nWe estimate angles with a small network trained on few labels.\n\\end{document}\n');
+    const x = { src: key, point: 'new point', orig: 'old point', edit: e.id }; freshKey(x); eq([x.orig, x.edit], ['new point', undefined]); yes(!!E.findQuote(x.src));
+  } finally { window.fetch = oldFetch; if (oldAi === null) localStorage.removeItem('pw.ai'); else localStorage.setItem('pw.ai', oldAi); await ST.removeProject(ST.S.p.id); }
 });
 if (keep) localStorage.setItem('pw.last', keep);
 

@@ -6,7 +6,7 @@ import { head, btn, row, tag, task, field, check, empty, area, go } from '../../
 import { savedVault, pickVault, allow, projects, materials } from '../../vault.js';
 import { docxText } from '../../readers.js';
 import { readPdf } from '../../pdf.js';
-import { W, noPaper, MAT_KINDS } from './common.js';
+import { W, noPaper, MAT_KINDS, aiTag, srcLink } from './common.js';
 
 // ---------- 新建 ----------
 export async function newPaper(el) {
@@ -51,8 +51,8 @@ const guessKind = (name, text) => { const e = extName(name); if (['csv', 'tsv', 
 export async function material(el) {
   if (!S.p) { noPaper(el); return; } const w = W(); const tk = task('write/material'); const list = h('div.cards');
   const add = (m) => { w.mats.push({ id: uid(), kind: 'note', title: '', text: '', date: today(), ...m }); touch(); };
-  const draw = () => fill(list, w.mats.length ? w.mats.map((m, i) => h('article.card', h('header', h('strong', `M${i + 1}`), h('input', { type: 'text', value: m.title, 'aria-label': t('标题', 'Title'), style: { flex: '1', 'min-width': '160px' }, oninput: (e) => { m.title = e.target.value; touch(); } }), h('select', { value: m.kind, 'aria-label': t('类型', 'Kind'), onchange: (e) => { m.kind = e.target.value; touch(); } }, Object.entries(MAT_KINDS()).map(([k, n]) => h('option', { value: k }, n))), m.from && h('small', clip(m.from, 40)), btn(t('删掉', 'Remove'), () => { w.mats.splice(i, 1); touch(); draw(); }, 'quiet')),
-    h('details', h('summary', clip(m.text.replace(/\s+/g, ' '), 140) || t('（空）', '(empty)')), area(m.text, (v) => { m.text = v; touch(); }, { rows: 10, 'aria-label': t('内容', 'Content') })))) : empty(t('还没有素材。把实验记录、数据表、组会纪要、零散的想法都放进来，之后起草方法、结果和引言时，AI 只用这里的事实。', 'No materials yet. Add experiment records, data tables, meeting notes and loose ideas. When drafting, the AI uses only the facts given here.')));
+  const draw = () => fill(list, w.mats.length ? w.mats.map((m, i) => h('article.card', h('header', h('strong', `M${i + 1}`), h('input', { type: 'text', value: m.title, 'aria-label': t('标题', 'Title'), style: { flex: '1', 'min-width': '160px' }, oninput: (e) => { m.title = e.target.value; touch(); } }), h('select', { value: m.kind, 'aria-label': t('类型', 'Kind'), onchange: (e) => { m.kind = e.target.value; touch(); } }, Object.entries(MAT_KINDS()).map(([k, n]) => h('option', { value: k }, n))), m.from && h('small', clip(m.from, 40)), m.ai && aiTag(), m.src && srcLink(m.src), btn(t('删掉', 'Remove'), () => { w.mats.splice(i, 1); touch(); draw(); }, 'quiet')),
+    h('details', h('summary', clip(m.text.replace(/\s+/g, ' '), 140) || t('（空）', '(empty)')), area(m.text, (v) => { m.text = v; m.ai = false; touch(); }, { rows: 10, 'aria-label': t('内容', 'Content') })))) : empty(t('还没有素材。把实验记录、数据表、组会纪要、零散的想法都放进来，之后起草方法、结果和引言时，AI 只用这里的事实。', 'No materials yet. Add experiment records, data tables, meeting notes and loose ideas. When drafting, the AI uses only the facts given here.')));
   const files = (fs) => tk.run(t('正在读文件…', 'Reading files…'), async ({ say }) => {
     let n = 0; for (const f of fs) { say(t(`正在读 ${f.name}`, `Reading ${f.name}`)); const e = extName(f.name); let text = '';
       try { if (e === 'docx') text = await docxText(f); else if (e === 'pdf') text = (await readPdf(await f.arrayBuffer())).pages.map((p, k) => `[page ${k + 1}]\n${p}`).join('\n\n'); else if (['md', 'txt', 'tex', 'csv', 'tsv', 'json'].includes(e)) text = (await f.text()).replace(/^\ufeff/, ''); else { toast(t(`${f.name}：不支持这种格式`, `${f.name}: unsupported format`), 'bad'); continue; } } catch (err) { toast(`${f.name}: ${err.message}`, 'bad'); continue; }
