@@ -12,10 +12,11 @@ const SUB = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '�
 /** 公式写成尽量可读的 Unicode 文本 */
 export function mathText(s) {
   let x = String(s).replace(/\\(?:left|right|big|Big|bigg|Bigg)\b\s*/g, '').replace(/\\(?:label|tag)\{[^}]*\}/g, '').replace(/\\nonumber|\\notag/g, '').replace(/&/g, ' ').replace(/\\\\/g, '; ');
-  for (let k = 0; k < 4; k++) x = x.replace(/\\(?:frac|dfrac|tfrac)\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, (m, a, b) => `${a.length > 1 ? `(${a})` : a}/${b.length > 1 ? `(${b})` : b}`).replace(/\\sqrt\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}/g, (m, n, a) => `${n ? n : ''}√(${a})`).replace(/\\(?:mathbf|mathrm|mathit|mathcal|mathbb|boldsymbol|bm|text|textrm|operatorname|mathsf|hat|bar|tilde|vec|widehat|widetilde|overline)\s*\{([^{}]*)\}/g, '$1');
+  for (let k = 0; k < 4; k++) x = x.replace(/\\(?:frac|dfrac|tfrac)\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, (m, a, b) => `${a.length > 1 ? `(${a})` : a}/${b.length > 1 ? `(${b})` : b}`).replace(/\\sqrt\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}/g, (m, n, a) => `${n ? n : ''}√(${a})`).replace(/\\(?:mathbf|mathrm|mathit|mathcal|mathbb|boldsymbol|bm|text|textrm|operatorname|mathsf|hat|bar|tilde|vec|widehat|widetilde|overline)\s*\{([^{}]*)\}/g, '\u2060$1\u2060');
   x = x.replace(/\\([A-Za-z]+)/g, (m, n) => GREEK[n] ?? SYM[n] ?? (['sin', 'cos', 'tan', 'log', 'ln', 'exp', 'max', 'min', 'arg', 'det', 'lim', 'sup', 'inf', 'tr', 'diag', 'rank'].includes(n) ? n : '')).replace(/\\([,;!])/g, (m, c) => SYM[c]);
+  x = x.replace(/\u2060/g, '');
   x = x.replace(/\^\{([^{}]*)\}|\^(\S)/g, (m, a, b) => { const v = a ?? b; return [...v].every((c) => SUP[c]) ? [...v].map((c) => SUP[c]).join('') : `^(${v})`; }).replace(/_\{([^{}]*)\}|_(\S)/g, (m, a, b) => { const v = a ?? b; return [...v].every((c) => SUB[c]) ? [...v].map((c) => SUB[c]).join('') : `_${v.length > 1 ? `(${v})` : v}`; });
-  return x.replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
+  return x.replace(/[{}\u2060]/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** 行内 LaTeX → [{t, b, i, u, m, sup, sub}] */
