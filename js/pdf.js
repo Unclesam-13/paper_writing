@@ -20,7 +20,13 @@ export function lib() {
   libp.catch(() => { libp = null; });
   return libp;
 }
-const openPdf = async (buf) => (await lib()).getDocument({ data: buf, cMapUrl: `https://cdn.jsdelivr.net/npm/pdfjs-dist@${V}/cmaps/`, cMapPacked: true, isEvalSupported: false }).promise;
+/** 打开 PDF。传进去的是副本：pdf.js 会把数据转交给后台线程，原来的 ArrayBuffer 就不能再用了 */
+export const openPdf = async (buf) => (await lib()).getDocument({ data: new Uint8Array(buf.slice(0)), cMapUrl: `https://cdn.jsdelivr.net/npm/pdfjs-dist@${V}/cmaps/`, cMapPacked: true, isEvalSupported: false }).promise;
+/** 把一页画到画布上；scale 是相对 72dpi 的倍数 */
+export async function renderPage(pdf, n, scale = 2) {
+  const p = await pdf.getPage(n); const v = p.getViewport({ scale }); const c = document.createElement('canvas'); c.width = Math.ceil(v.width); c.height = Math.ceil(v.height);
+  await p.render({ canvasContext: c.getContext('2d'), viewport: v, background: '#fff' }).promise; p.cleanup(); return c;
+}
 
 function pageText(items) {
   let s = ''; let lastY = null; let lastEnd = null; let hgt = 10;
@@ -45,21 +51,25 @@ export async function pdfToPng(buf, width = 1400) {
 }
 
 const textKey = (id) => `${S.p.id}/lib/${id}`;
+const binKey = (id) => `${S.p.id}/libpdf/${id}`;
 export const pagesOf = async (it) => (await db.get('blobs', textKey(it.id))) || [];
+/** 原 PDF 文件（拆图表、看原页要用）。以前导入的只存了文字，这时返回 null */
+export const pdfBytes = async (it) => (await db.get('blobs', binKey(it.id))) || null;
+export const savePdfBytes = (it, buf) => db.put('blobs', binKey(it.id), buf);
 export async function addPdf(f, say) {
-  const { pages, title } = await readPdf(await f.arrayBuffer(), say); const head = pages.slice(0, 2).join('\n'); const name = baseName(f.name).replace(/\.pdf$/i, '');
+  const buf = await f.arrayBuffer(); const { pages, title } = await readPdf(buf.slice(0), say); const head = pages.slice(0, 2).join('\n'); const name = baseName(f.name).replace(/\.pdf$/i, '');
   const chars = pages.join('').length; const doi = cleanDoi(head); const good = title && title.length > 12 && !/^(microsoft word|untitled|paper|main|output)/i.test(title) && !/\.(docx?|tex|dvi|indd)$/i.test(title);
   const it = { id: uid(), type: 'pdf', name: f.name, title: good ? title : name, doi, pages: pages.length, chars, scanned: chars < pages.length * 120, key: '' };
   it.key = guessKey(it, head); const b = bib().find((x) => x.key === it.key); if (b) it.title = b.title;
-  const same = S.p.lib.find((x) => x.type === 'pdf' && x.name === it.name && x.pages === it.pages); if (same) return same;
-  await db.put('blobs', textKey(it.id), pages); S.p.lib.push(it); touch(); return it;
+  const same = S.p.lib.find((x) => x.type === 'pdf' && x.name === it.name && x.pages === it.pages); if (same) { if (!(await pdfBytes(same))) await savePdfBytes(same, buf); return same; }
+  await db.put('blobs', textKey(it.id), pages); await savePdfBytes(it, buf); S.p.lib.push(it); touch(); return it;
 }
 export async function addNote(n) {
   const same = S.p.lib.find((x) => x.type === 'note' && x.name === n.name); if (same) return same;
   const it = { id: uid(), type: 'note', name: n.name, title: n.title, doi: cleanDoi(n.doi), pages: 1, chars: n.text.length, key: n.citekey || '' }; if (!bib().some((b) => b.key === it.key)) it.key = guessKey(it, n.title);
   await db.put('blobs', textKey(it.id), [n.text]); S.p.lib.push(it); touch(); return it;
 }
-export async function dropItem(it) { S.p.lib = S.p.lib.filter((x) => x !== it); await db.del('blobs', textKey(it.id)); touch(); }
+export async function dropItem(it) { S.p.lib = S.p.lib.filter((x) => x !== it); await db.del('blobs', textKey(it.id)); await db.del('blobs', binKey(it.id)); await db.delPrefix('blobs', `${S.p.id}/asset/${it.id}/`); touch(); }
 /** 猜这份 PDF 对应 .bib 里的哪一条 */
 export function guessKey(it, head = '') {
   const all = bib(); if (it.doi) { const m = all.find((b) => b.doi && b.doi === it.doi); if (m) return m.key; }

@@ -19,7 +19,7 @@
 
 | 页面 | 功能 |
 |---|---|
-| 起草 | 新建：◇ 按模板生成骨架，◇ 不选文件夹也能开始，◇ Markdown 写作再转 LaTeX；拆文章：把别人的论文（PDF）拆成笔记卡、范文结构、每段怎么写的空骨架、术语表和参考文献，把自己的草稿（包括 AI 写的）反过来拆成构思、反向大纲、每段的作用和证据、进度和结构问题，先预览再勾选放入，每条都能跳回原文，改了要点可以让 AI 按新要点改写那一段；素材：◇ 导入 Word、Markdown、PDF、CSV 和科研工作台里的灵感、实验、数据、会议笔记；构思：一句话贡献（AI 只追问）、研究问题卡、检查贡献点能不能被证明；大纲：范文拆结构、按目标期刊生成到段落、◇ 拖动调整、写进稿件当骨架、证据地图、◇ 篇幅预算；读文献：批量检索、◇ 导入 Zotero（BibTeX、RIS、CSL JSON）、带页码的阅读笔记卡、对比表、相关工作分组、研究空白；写作：◇ 写作向导、要点扩成段落、引言五步、讨论清单、卡住时提问、推荐引用；图表公式：从实验记录起草方法、◇ CSV 转表格并核对结果描述里的数字、图注和子图代码、用话描述公式；规范：◇ 符号表、◇ 缩写和术语统一、◇ 中文写作规范；中英对照；进度：◇ 每节状态看板和分工、◇ 每日字数和专注计时、◇ 快照和退回、◇ 待办和状态同步到科研工作台、◇ 导出 Word |
+| 起草 | 新建：◇ 按模板生成骨架，◇ 不选文件夹也能开始，◇ Markdown 写作再转 LaTeX；拆文章：把别人的论文（PDF）拆成笔记卡、范文结构、每段怎么写的空骨架、术语表和参考文献，◇ 按图注、表题和公式编号从原页截出图、表、公式（矢量图也能截，表格拆成单元格，公式由 AI 还原成 LaTeX 并和截图对照），把自己的草稿（包括 AI 写的）反过来拆成构思、反向大纲、每段的作用和证据、进度和结构问题，◇ 逐个列出稿件里的图、表、公式并标出没被引用、没有标题的，先预览再勾选放入，每条都能跳回原文，改了要点可以让 AI 按新要点改写那一段；素材：◇ 导入 Word、Markdown、PDF、CSV 和科研工作台里的灵感、实验、数据、会议笔记；构思：一句话贡献（AI 只追问）、研究问题卡、检查贡献点能不能被证明；大纲：范文拆结构、按目标期刊生成到段落、◇ 拖动调整、写进稿件当骨架、证据地图、◇ 篇幅预算；读文献：批量检索、◇ 导入 Zotero（BibTeX、RIS、CSL JSON）、带页码的阅读笔记卡、对比表、相关工作分组、研究空白；写作：◇ 写作向导、要点扩成段落、引言五步、讨论清单、卡住时提问、推荐引用；图表公式：从实验记录起草方法、◇ CSV 转表格并核对结果描述里的数字、图注和子图代码、用话描述公式；规范：◇ 符号表、◇ 缩写和术语统一、◇ 中文写作规范；中英对照；进度：◇ 每节状态看板和分工、◇ 每日字数和专注计时、◇ 快照和退回、◇ 待办和状态同步到科研工作台、◇ 导出 Word |
 | 稿件 | ◇ 读分文件稿件（`\input`）；◇ 自动读出稿子里的批注和 TODO；◇ 导入科研工作台（Obsidian）里的稿件和文献；◇ 网页内编辑，带 LaTeX 高亮 |
 | 返修 | 意见整理成路线图，每条选策略；AI 给“原文 → 改成”，逐条接受；◇ 新旧稿红绿对比；◇ 导出“找到 / 改成”清单；核实“说改了”是否真改了；起草回复信，检查漏答 |
 | 论证 | 动笔前逐章提问；多视角提问补提纲；本节目标；反向提纲；论断强度检查和论断账本；◇ 待补清单 |
@@ -52,7 +52,7 @@
 - 新旧稿对比显示在网页里，可以打印成 PDF，但不是 latexdiff 那种排版后的对比稿。
 - 导出的 Word 里公式是近似的文字形式，正式投稿请用 LaTeX 编译的 PDF。
 - 模板只用 TeX Live 自带的文档类，投稿前请换成期刊官方模板。
-- 扫描版 PDF 读不出文字。
+- 扫描版 PDF 读不出文字。PDF 里的表格如果本身是图片或画出来的字，只能截图，拿不到单元格。拆出来的公式 LaTeX 是 AI 照着 PDF 文字层还原的，请对着截图核对；第一次显示公式要联网下载排版组件（KaTeX）。
 - 带深度思考的模型（比如 DeepSeek 的推理模型）有时会把输出长度都用在思考上，回答是空的。遇到时到“设置 → AI 接口”把“最长输出”调到 16000 左右。“拆文章”里某一步没完成，其余部分照常显示，可以只重试那一步。
 - Crossref 和 OpenAlex 没收录的文献（不少中文文献、书和会议论文）会显示“没查到”，不代表是假的。
 - OpenAlex 不填密钥时每天的免费次数有限。
@@ -85,7 +85,7 @@ Go from idea, outline and reading to a first draft, or open a LaTeX manuscript a
 2. In Settings → AI service, choose a provider, then add a key and a model. Comparison, rule checks, reference checks and the editor work without AI.
 3. Click “Save a new copy” when done, or export a ZIP for Overleaf.
 
-Drafting from scratch: templates, taking a paper apart (someone else’s PDF into a reading card, model structure, a how-to skeleton, a glossary and references; your own draft, AI-written included, into an idea card, a reverse outline with paragraph roles and evidence, a progress board and structural problems, previewed before anything is added, each item linked to its source, and paragraphs rewritten to an edited point), materials, a one-sentence contribution and problem card, outlines down to paragraphs with an evidence map and length budget, model-paper structure, batch search, Zotero import, reading cards with page-checked quotes, comparison tables, related-work groups, research gaps, points-to-paragraphs, a five-step introduction, a discussion checklist, citation suggestions, method and results from your records and data (numbers checked), captions, equations from words, notation and terminology checks, Chinese writing conventions, bilingual drafting, a section board with owners, daily word counts, snapshots, Obsidian sync and Word export. AI tasks keep running in the background when you switch pages.
+Drafting from scratch: templates, taking a paper apart (someone else’s PDF into a reading card, model structure, a how-to skeleton, a glossary, references, and figures, tables and equations cropped from the page by caption and equation number (tables as editable cells, equations rebuilt as LaTeX beside the crop); your own draft, AI-written included, into an idea card, a reverse outline with paragraph roles and evidence, a progress board and structural problems, previewed before anything is added, each item linked to its source, and paragraphs rewritten to an edited point), materials, a one-sentence contribution and problem card, outlines down to paragraphs with an evidence map and length budget, model-paper structure, batch search, Zotero import, reading cards with page-checked quotes, comparison tables, related-work groups, research gaps, points-to-paragraphs, a five-step introduction, a discussion checklist, citation suggestions, method and results from your records and data (numbers checked), captions, equations from words, notation and terminology checks, Chinese writing conventions, bilingual drafting, a section board with owners, daily word counts, snapshots, Obsidian sync and Word export. AI tasks keep running in the background when you switch pages.
 
 Revising: comment roadmap and strategies, sentence-level edits with accept and undo, version comparison, find/replace lists, verification of claimed changes, reply letters, planning interviews, section goals, reverse outlines, a claim ledger, reference and retraction checks, missing citations, claim-to-source comparison, questions across PDFs with page numbers, simulated reviewers, proofreading, style matching, a phrase bank, Chinese notes to English, journal checklists, an AI-use log with a disclosure statement, journal search and editable slides.
 

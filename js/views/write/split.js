@@ -15,6 +15,8 @@ import { KIND_OF } from '../../templates.js';
 import { symbolsOf } from './norms.js';
 import { shares } from './plan.js';
 import { W, noPaper, ROLES, roleName, paraKey, srcLink, quoteTag, pageLink, rewritePara, freshKey, MAT_KINDS, STATUS, secWords } from './common.js';
+import { pdfAssets, eqTex, srcAssets, assetIssues, assetPanel, assetChips, assetsToMats } from './assets.js';
+import { pdfBytes, savePdfBytes } from '../../pdf.js';
 
 /** [编号, 名字, { mine: 自己的草稿放到哪, other: 别人的论文放到哪 }] */
 const PARTS = () => [
@@ -32,8 +34,9 @@ const PARTS = () => [
   [12, t('结构问题清单', 'Structural problems'), { mine: t('留在这一页，每条能让 AI 改那一段', 'stays here; the AI can fix each paragraph') }],
   [13, t('中英对照', 'Bilingual'), { mine: t('放进 中英对照', 'into Bilingual') }],
   [14, t('范文空骨架', 'Template skeleton'), { other: t('替换 大纲，只留每段怎么写', 'replaces the Outline with how-to points') }],
+  [15, t('图、表、公式', 'Figures, tables, equations'), { mine: t('逐个列出来：编号、标题、有没有被正文引用', 'listed one by one: number, caption, referred to or not'), other: t('从原页截出来，表格拆成单元格，公式还原成 LaTeX；勾选的表格和公式放进 素材', 'cropped from the page; tables split into cells, equations rebuilt as LaTeX; ticked ones go to Materials') }],
 ];
-const DEF = { mine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], other: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14] };
+const DEF = { mine: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15], other: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 15] };
 const CARD_MINE = () => [['problem', t('问题', 'Problem')], ['gap', t('缺口', 'Gap')], ['method', t('方法', 'Method')], ['evidence', t('证据', 'Evidence')], ['conclusion', t('结论', 'Conclusion')]];
 const CARD_OTHER = () => [['problem', t('研究问题', 'Problem')], ['gap', t('缺口', 'Gap')], ['method', t('方法', 'Method')], ['evidence', t('数据和实验', 'Data and experiments')], ['conclusion', t('主要结论', 'Main findings')], ['limit', t('局限', 'Limitations')]];
 const NOTE_OF = { problem: 'problem', gap: 'gap', method: 'method', evidence: 'data', conclusion: 'result', limit: 'limit' }; // 别人的论文 → 读文献笔记卡的格子
@@ -51,6 +54,7 @@ const inBib = (x) => bib().some((b) => (x.doi && b.doi === x.doi) || (b.title &&
 export async function split(el) {
   if (!S.p) { noPaper(el); return; }
   const w = W(); const SP = (w.split ||= { mode: 'mine', item: '' }); SP.on ||= {}; SP.on.mine ||= DEF.mine.slice(); SP.on.other ||= DEF.other.slice(); SP.res ||= {};
+  if (!SP.v15) { for (const m of ['mine', 'other']) if (!SP.on[m].includes(15)) SP.on[m].push(15); SP.v15 = true; } // 后来加的“图、表、公式”，以前用过的也默认勾上
   const tk = task('write/split'); const box = h('div');
   const importPdf = () => pickInput({ accept: '.pdf', multiple: false, onFiles: ([f]) => tk.run(t('正在读取 PDF…', 'Reading the PDF…'), async ({ say }) => { const it = await addPdf(f, (a, b) => say(`${clip(f.name, 30)} ${a}/${b}`)); if (it.scanned) toast(t('这是扫描版，读不出文字，没法拆', 'This is a scanned PDF with no text; it cannot be taken apart'), 'bad'); else SP.item = it.id; touch(); draw(); }) });
   const start = async (mode, sel, it) => {
@@ -71,7 +75,7 @@ export async function split(el) {
     const it = pdfs.find((x) => x.id === SP.item);
     const src = mode === 'mine'
       ? h('p.note', d.paras.length ? t(`当前稿件“${S.p.name}”：${d.sections.filter((s) => !s.abstract).length} 节，${d.paras.length} 段，约 ${d.words} 词。你自己写的、或者让 AI 写出来的草稿都可以拆。`, `This manuscript, “${S.p.name}”: ${d.sections.filter((s) => !s.abstract).length} sections, ${d.paras.length} paragraphs, about ${d.words} words. Your own draft or one written with AI help.`) : t('当前稿件还没有正文。先写一些，或者打开已有的稿件。', 'This manuscript has no text yet. Write some or open an existing one.'))
-      : row(pdfs.length ? h('label.check', t('拆哪一篇', 'Paper'), h('select', { value: SP.item, 'aria-label': t('拆哪一篇', 'Paper'), onchange: (e) => { SP.item = e.target.value; touch(); draw(); } }, pdfs.map((x) => h('option', { value: x.id }, clip(itemName(x), 70))))) : h('span', t('资料库里还没有能读的 PDF。', 'No readable PDFs in the library yet.')), btn(t('导入 PDF', 'Import a PDF'), importPdf));
+      : [row(pdfs.length ? h('label.check', t('拆哪一篇', 'Paper'), h('select', { value: SP.item, 'aria-label': t('拆哪一篇', 'Paper'), onchange: (e) => { SP.item = e.target.value; touch(); draw(); } }, pdfs.map((x) => h('option', { value: x.id }, clip(itemName(x), 70))))) : h('span', t('资料库里还没有能读的 PDF。', 'No readable PDFs in the library yet.')), btn(t('导入 PDF', 'Import a PDF'), importPdf)), it ? bytesNote(it, draw) : null];
     const parts = h('div.split-parts', PARTS().filter((p) => p[2][mode]).map(([n, name, to]) => h('label.check', h('input', { type: 'checkbox', checked: sel.has(n), onchange: (e) => {
       if (e.target.checked) sel.add(n); else sel.delete(n); const more = mode === 'mine' && e.target.checked && (n === 5 || n === 6) && !sel.has(4); if (more) sel.add(4); SP.on[mode] = sorted(sel); touch(); if (more) draw(); } }), h('span', h('span', `${n} ${name}`), h('small', to[mode])))));
     const note = mode === 'mine' ? t('AI 只用稿件里的文字。每条都标出来自哪一段，点“原文”能跳回去；摘的原话在稿件里找不到的会标红、默认不勾。勾了 10 会把 .bib 条目的标题发给 Crossref 和 OpenAlex 核对。', 'The AI uses only the manuscript. Each item shows the paragraph it came from; click “Source” to jump there. Quotes not found in the manuscript are marked red and left unticked. Part 10 sends .bib titles to Crossref and OpenAlex.')
@@ -84,6 +88,18 @@ export async function split(el) {
   fill(el, head(t('拆文章', 'Take apart'), t('把一篇文章拆成起草里的各个部分。别人的论文：学它的结构和写法、做读书笔记；你自己的草稿（包括 AI 写的）：反过来整理出构思、大纲和问题，再一段段改。拆完先预览，勾选的才放进去。', 'Take a paper apart into the drafting parts. Someone else’s paper: learn its structure and take reading notes. Your own draft (AI-written included): recover the idea, outline and problems, then revise paragraph by paragraph. You preview first; only what you tick is added.')),
     seg([['mine', t('自己的草稿（当前稿件）', 'My draft (this manuscript)')], ['other', t('别人的论文（资料库 PDF）', 'Someone else’s paper (library PDF)')]], SP.mode, (v) => { SP.mode = v; touch(); draw(); }, t('拆哪种文章', 'What to take apart')), box);
   draw();
+}
+
+/** 以前导入的 PDF 只存了文字：拆图表公式要原文件，提示补上（会核对是不是同一篇） */
+function bytesNote(it, redraw) {
+  const el = h('div');
+  pdfBytes(it).then((b) => { if (b) return; fill(el, h('p.note', t('这篇导入时只存了文字，拆图、表、公式需要原 PDF 文件。', 'Only the text of this paper was kept at import; figures, tables and equations need the original PDF.'), ' ', btn(t('补上原 PDF 文件', 'Add the original PDF'), () => pickInput({ accept: '.pdf', multiple: false, onFiles: async ([f]) => {
+    const buf = await f.arrayBuffer(); const { readPdf } = await import('../../pdf.js'); const { pages } = await readPdf(buf.slice(0)); const old = await pagesOf(it);
+    const same = pages.length === old.length && similar(pages.slice(0, 2).join(' ').slice(0, 1500), old.slice(0, 2).join(' ').slice(0, 1500)) > 0.8;
+    if (!same) { toast(t('这份 PDF 和资料库里的那篇对不上（页数或开头的文字不同），没有用它。', 'This PDF does not match the one in the library (pages or opening text differ); it was not used.'), 'bad'); return; }
+    await savePdfBytes(it, buf); toast(t('已补上，可以拆图、表、公式了', 'Added. Figures, tables and equations can be taken out now.'), 'good'); redraw();
+  } }), 'quiet'))); });
+  return el;
 }
 
 // ---------- 自己的草稿：拆 ----------
@@ -167,7 +183,8 @@ async function runMine(w, sel, { signal, say }, R0 = null, only = null) {
     const top = Math.min(...R.outline.map((x) => x.level)); let parent = null;
     if (has(11)) { R.status = []; for (const x of R.outline) { if (x.level === top) { parent = { key: x.key, title: x.title, status: x.status || 'draft', todo: x.todo, cur: w.sec[x.key]?.status || '' }; parent.on = parent.cur !== parent.status || !!parent.todo; R.status.push(parent); } else if (parent && x.todo) parent.todo = [parent.todo, `${x.title}: ${x.todo}`].filter(Boolean).join('；'); } }
   }
-  if (has(12)) { const keep = new Map((R.issues || []).map((x) => [x.text, x])); R.issues = [...(R.gIssues || []), ...(R.outline || []).flatMap((x) => x.paras.filter((p) => p.issue).map((p) => ({ id: uid(), kind: 'para', text: p.issue, fix: p.fix, n: p.n, src: p.src, sec: x.title })))].map((x) => keep.get(x.text) || x); }
+  if (has(15) && !R.assets) R.assets = srcAssets(d); // 稿件里的图、表、公式：本机从源码列出来
+  if (has(12)) { const keep = new Map((R.issues || []).map((x) => [x.text, x])); R.issues = [...(R.gIssues || []), ...(has(15) ? assetIssues(R.assets || []) : []), ...(R.outline || []).flatMap((x) => x.paras.filter((p) => p.issue).map((p) => ({ id: uid(), kind: 'para', text: p.issue, fix: p.fix, n: p.n, src: p.src, sec: x.title })))].map((x) => keep.get(x.text) || x); }
   if (has(7)) { const tops = secs.filter((x) => x.s.level === Math.min(...secs.map((y) => y.s.level))); const ws = tops.map((x) => secWords(x.s)); const sum = ws.reduce((a, b) => a + b, 0) || 1; const typ = typical(w); R.shares = tops.map((x, i) => ({ key: x.s.key, title: x.s.title, words: ws[i], share: Math.round((ws[i] / sum) * 100), model: typ.get(KIND_OF(x.s.title)) ?? null })); }
   if (has(13)) R.bi = d.sections.filter((s) => !s.abstract && s.level <= 2).map((s) => { const n2 = sectionParas(d, s, false).length; const had = !!w.bi[s.key]?.length; return { key: s.key, title: secName(s), n: n2, has: had, on: !had && n2 > 0 }; }).filter((x) => x.n);
   return R;
@@ -230,8 +247,14 @@ async function runOther(w, it, sel, { signal, say }, R0 = null, only = null) {
     const r = await chat({ task: t('拆文章：参考文献', 'Take apart: references'), signal, system: `Task: list the entries of this paper's reference list, in order.${cut > 0 ? '' : ' The text is the end of the paper; find the reference list in it.'} Copy each title exactly as printed. At most 80 entries.\nReturn for each entry: <r n="its number as printed, or empty"><title>title</title><authors>Family, Given; Family, Given</authors><year>yyyy</year><venue>journal, conference or publisher</venue><doi>DOI if printed, or empty</doi></r>\nIf there is no reference list, return NONE.`, user: refs });
     R.refs = parseItems(r, 'r').filter((x) => x.title).map((x) => ({ id: uid(), n: x.n || '', title: x.title, authors: parseAuthors(x.authors), year: (String(x.year || '').match(/\d{4}/) || [''])[0], venue: x.venue || '', doi: cleanDoi(x.doi), ok: L.includes(loose(x.title).slice(0, 50)), on: false }));
   } });
-  // 章节结构要重做的话，逐段的结果也得跟着重做
+  // 图、表、公式：先在本机从原页截出来（排在章节结构之后，好归到各节），再让 AI 把公式还原成 LaTeX
+  if (has(15)) {
+    steps.push({ id: 'assets', first: true, name: t('截出图、表、公式（本机）', 'Cropping figures, tables and equations (local)'), fn: () => pdfAssets(R, it, { signal, say }) });
+    steps.push({ id: 'eqtex', name: t('公式还原成 LaTeX', 'Equations to LaTeX'), fn: async () => { if (!R.assets) throw new Error(t('要先截出公式，这一步才能做', 'The equations must be cropped first')); await eqTex(R, { signal, say }); } });
+  }
+  // 章节结构要重做的话，逐段的结果也得跟着重做；图表公式重截了，公式也要重新还原
   if (only?.includes('outline')) only = [...only, ...steps.filter((s) => s.id.startsWith('paras')).map((s) => s.id)];
+  if (only?.includes('assets')) only = [...only, 'eqtex'];
   R.fails = await runSteps(only ? steps.filter((s) => only.includes(s.id)) : steps, say, signal);
   if (R.struct) for (const s of R.struct.secs) s.paras.sort((a, b) => a.chunk - b.chunk || a.i - b.i);
   return R;
@@ -261,7 +284,7 @@ function mineView(w, R, tk, redraw) {
         area(p.point, (v) => { p.point = v; touch(); }, { rows: 2, 'aria-label': t(`第 ${p.n} 段的要点`, `Point of paragraph ${p.n}`) }),
         row(btn(t('按改后的要点改写这段', 'Rewrite to the new point'), () => rewriteTo(p, st, res), 'link'), h('small', t('改了要点再点，AI 改写的那段会进“修改”队列', 'Edit the point first; the rewrite goes to the edit queue'))), st.el, res); };
     out.push(partCard(R, 4, [row(roles && h('label.check', onBox(R.put, 5, t('带上每段的作用', 'Include roles')), h('span', t('带上每段的作用（5）', 'Include roles (5)'))), evs && h('label.check', onBox(R.put, 6, t('带上证据', 'Include evidence')), h('span', t('带上每段的证据（6）', 'Include evidence (6)')))),
-      R.outline.map((x) => h('div.split-sec', { style: { 'margin-left': x.level > 1 ? '18px' : '0' } }, h('div.row', h('strong', x.title), x.status && tag(STATUS().find((s) => s[0] === x.status)?.[1] || x.status, 'info'), h('small', t(`${x.paras.length} 段`, `${x.paras.length} paragraphs`))), h('input', { type: 'text', value: x.goal, placeholder: t('这一节的目标', 'Goal of this section'), 'aria-label': t('这一节的目标', 'Goal of this section'), oninput: (e) => { x.goal = e.target.value; touch(); } }), x.paras.length ? h('ol.split-ps', x.paras.map(para)) : h('small', t('这一节还没有正文', 'No text in this section yet'))))],
+      R.outline.map((x) => h('div.split-sec', { style: { 'margin-left': x.level > 1 ? '18px' : '0' } }, h('div.row', h('strong', x.title), x.status && tag(STATUS().find((s) => s[0] === x.status)?.[1] || x.status, 'info'), h('small', t(`${x.paras.length} 段`, `${x.paras.length} paragraphs`))), h('input', { type: 'text', value: x.goal, placeholder: t('这一节的目标', 'Goal of this section'), 'aria-label': t('这一节的目标', 'Goal of this section'), oninput: (e) => { x.goal = e.target.value; touch(); } }), x.paras.length ? h('ol.split-ps', x.paras.map(para)) : h('small', t('这一节还没有正文', 'No text in this section yet')), assetChips(R, (R.assets || []).filter((a) => a.secKey === x.key), { mine: true, redraw })))],
     { note: w.outline?.items?.length ? t('放进去会替换现在的大纲；原来的留一份，在“大纲”页能退回。', 'This replaces the current outline; the old one is kept and can be restored on the Outline page.') : t('每段的要点用稿件的语言写。改了要点，可以让 AI 按新要点改写那一段。', 'Points are in the language of the paper. Change a point and the AI can rewrite that paragraph to match.') }));
   }
   if (R.issues) out.push(partCard(R, 12, R.issues.length ? h('ul.list', R.issues.map((x) => issueLi(x, redraw))) : h('p.note', t('没有发现结构上的问题。', 'No structural problems found.')), { toggle: false, note: t('点“让 AI 改这段”，改法会先进“修改”队列，你接受了才写进稿件。', '“Let the AI fix it” queues a rewrite; nothing changes until you accept it.') }));
@@ -275,6 +298,7 @@ function mineView(w, R, tk, redraw) {
     bad.length ? h('ul.list', bad.map((x) => h('li', h('span.mono', x.key), h('div.fill', h('small', clip(x.title, 110))), !x.inBib ? tag(t('.bib 里没有这条', 'Not in .bib'), 'bad') : x.retracted ? tag(t('已撤稿', 'Retracted'), 'bad') : tag(...(CHK()[x.check] || [x.check, 'warn']))))) : h('p.note', t('引用的条目都对得上。', 'Every cited entry matches.')), goBtn(t('去“文献 → 核对”看详情、改条目', 'Details and fixes under References → Check'), 'refs/check')],
   { toggle: false, note: t('AI 写的草稿常有编出来的文献，请重点看红色的。“没查到”不一定是假的：会议论文、书、中文文献常常没收录，自己再搜一下标题。', 'AI-written drafts often cite papers that do not exist; look at the red ones. “Not found” is not proof: conference papers, books and Chinese works are often missing. Search the title yourself.') })); }
   if (R.bi) out.push(partCard(R, 13, h('ul.list', R.bi.map((x) => itemLi(x, [h('span', x.title), h('small', t(` · ${x.n} 段`, ` · ${x.n} paragraphs`)), x.has ? tag(t('已经有对照了，默认不覆盖', 'Already has pairs; kept unless ticked')) : null]))), { note: t('每节的段落一段一行放进“中英对照”，要翻译的话到那里点“空着的…都翻出来”。', 'Each section’s paragraphs go into Bilingual, one row each; translate there.') }));
+  if (R.assets) out.push(partCard(R, 15, assetPanel(R, { mine: true, redraw }), { toggle: false, note: t('按稿件源码列出来，编号按出现的先后算。点开能放大看、复制 LaTeX、下载表格；没被正文引用、没有标题的会标出来（也会列进结构问题清单）。', 'Listed from the manuscript source, numbered in order of appearance. Open one to enlarge it, copy LaTeX or download a table. Items never referred to or without a caption are flagged (and listed under structural problems).') }));
   out.push(row(btn(t('把勾选的放进去', 'Add the ticked parts'), () => applyMine(w, R, redraw), 'main'), h('a.btn', { href: '#/revise/edits' }, t('去“修改”看改写', 'See rewrites under Edits'))));
   return out;
 }
@@ -287,7 +311,7 @@ function issueLi(x, redraw) {
   const res = h('div'); const st = task('write/split/fix/' + x.id); const e = x.edit && S.p.edits.find((y) => y.id === x.edit); if (e?.state === 'todo') fill(res, editList([e]));
   const fix = () => st.run(t('AI 正在改这一段…', 'Fixing this paragraph…'), async ({ signal }) => { const es = await rewritePara(x.src, `Fix this problem: ${x.text}${x.fix ? `\nSuggested fix: ${x.fix}` : ''}`, { signal, task: t('按结构问题改写', 'Fix a structural problem') }); if (es[0]) x.edit = es[0].id; touch(); fill(res, es.length ? editList(es) : h('p.note', t('没有改出不同的', 'No change'))); });
   return h('li', { class: x.done ? 'off' : '' }, h('div.fill', h('div.row.split-meta', tag(ISSUE()[x.kind] || x.kind, 'warn'), x.sec ? h('small', x.sec) : null, x.src ? srcLink(x.src, x.n ? `P${x.n}` : t('原文', 'Source')) : null, x.done ? tag(t('处理好了', 'Done'), 'good') : null), h('p', x.text), x.fix ? h('p.why', t('建议：', 'Suggestion: ') + x.fix) : null,
-    row(x.src && !x.done ? btn(t('让 AI 改这段', 'Let the AI fix this paragraph'), fix, 'quiet') : null, btn(x.done ? t('重新打开', 'Reopen') : t('处理好了', 'Mark done'), () => { x.done = !x.done; touch(); redraw(); }, 'quiet')), st.el, res));
+    row(x.src && !x.done && !x.float ? btn(t('让 AI 改这段', 'Let the AI fix this paragraph'), fix, 'quiet') : null, btn(x.done ? t('重新打开', 'Reopen') : t('处理好了', 'Mark done'), () => { x.done = !x.done; touch(); redraw(); }, 'quiet')), st.el, res));
 }
 
 function otherView(w, R, tk, redraw) {
@@ -300,7 +324,7 @@ function otherView(w, R, tk, redraw) {
     R.put[5] ??= true; R.put[6] ??= true; R.put[7] ??= true;
     const sub = [R.sel.includes(5) && h('label.check', onBox(R.put, 5), h('span', t('带上每段的作用（5）', 'Include roles (5)'))), R.sel.includes(6) && h('label.check', onBox(R.put, 6), h('span', t('带上证据（6）', 'Include evidence (6)'))), R.sel.includes(7) && h('label.check', onBox(R.put, 7), h('span', t('带上篇幅比例（7）', 'Include shares (7)')))];
     out.push(partCard(R, 4, [row(sub), R.struct.secs.map((s) => h('div.split-sec', { style: { 'margin-left': s.level > 1 ? '18px' : '0' } }, h('div.row', h('strong', s.head), s.generic ? h('small', `（${s.generic}）`) : null, s.found ? (s.share !== null ? tag(`${s.share}%`) : null) : tag(t('PDF 里没找到这个标题', 'Heading not found in the PDF'), 'warn'), pageLink(it, s.page, s.head)), h('small', s.role),
-      s.paras.length ? h('ol.split-ps', s.paras.map((p) => h('li', h('div.row.split-meta', tag(roleName(p.role), 'info'), p.ev ? h('small', p.ev) : null, pageLink(it, p.page, p.quote), quoteTag(p.ok)), h('p', p.point), p.how ? h('p.why', t('这种段怎么写：', 'How to write one: ') + p.how) : null))) : null)),
+      s.paras.length ? h('ol.split-ps', s.paras.map((p) => h('li', h('div.row.split-meta', tag(roleName(p.role), 'info'), p.ev ? h('small', p.ev) : null, pageLink(it, p.page, p.quote), quoteTag(p.ok)), h('p', p.point), p.how ? h('p.why', t('这种段怎么写：', 'How to write one: ') + p.how) : null))) : null, assetChips(R, (R.assets || []).filter((a) => a.sec === s.n), { it, redraw }))),
     R.struct.moves.length ? h('details', h('summary', t('引言是怎么一步步写的', 'How the introduction is built')), h('ol', R.struct.moves.map((m) => h('li', m)))) : null], { note: t('放进“大纲 → 范文结构”，和别的范文一起算典型篇幅。', 'Goes to Outline → Model papers, where shares are averaged across papers.') }));
   }
   if (R.struct && R.sel.includes(14)) out.push(partCard(R, 14, h('ol', R.struct.secs.map((s) => h('li', h('strong', s.generic || s.head), s.role ? h('small', ` — ${s.role}`) : null, s.paras.length ? h('ul', s.paras.map((p) => h('li', h('small', `【${roleName(p.role)}】`), p.how || ''))) : null))), { note: w.outline?.items?.length ? t('会替换现在的大纲（原来的留一份，在“大纲”页能退回），默认不勾。每段只留“怎么写”，内容要换成你自己的。', 'Replaces your current outline (the old one is kept and can be restored); unticked by default. Each paragraph keeps only how to write it; fill in your own content.') : t('放进“大纲”当骨架。每段只留“怎么写”，内容要换成你自己的。', 'Becomes your outline. Each paragraph keeps only how to write it; fill in your own content.') }));
@@ -308,6 +332,7 @@ function otherView(w, R, tk, redraw) {
   if (R.terms) out.push(partCard(R, 9, R.terms.length ? h('ul.list', R.terms.map((x) => itemLi(x, [h('div.row', h('strong', x.term), h('input', { type: 'text', value: x.zh, placeholder: t('中文译名', 'Chinese'), 'aria-label': t('中文译名', 'Chinese'), oninput: (e) => { x.zh = e.target.value; touch(); } })), area(x.meaning, (v) => { x.meaning = v; touch(); }, { rows: 2, 'aria-label': t('含义', 'Meaning') }), meta(x)]))) : h('p.note', t('没有摘到术语。', 'No terms found.'))));
   if (R.sel.includes(10)) out.push(partCard(R, 10, R.refs?.length ? [row(btn(t('勾上 PDF 里对得上、还不在 .bib 的', 'Tick those that match the PDF and are not in .bib'), () => { for (const x of R.refs) x.on = x.ok && !inBib(x); touch(); redraw(); }, 'quiet'), btn(t('全不勾', 'Untick all'), () => { for (const x of R.refs) x.on = false; touch(); redraw(); }, 'quiet'), h('small', t(`共 ${R.refs.length} 条`, `${R.refs.length} entries`))),
     h('ul.list', R.refs.map((x) => itemLi(x, [h('span', x.n ? `[${x.n}] ` : '', x.title), h('div', h('small', [authorLine(x.authors), x.venue, x.year].filter(Boolean).join(' · '))), inBib(x) ? tag(t('已在 .bib', 'In .bib'), 'good') : null, x.ok === false ? tag(t('PDF 里没对上这个标题', 'Title not matched in the PDF'), 'bad') : null, x.added ? tag(t('已加入', 'Added'), 'good') : null])))] : h('p.note', t('没有找到参考文献列表。', 'No reference list found.')), { note: t('加入时先用标题去 Crossref 查正式信息（标题会发给 Crossref）；查不到的按 PDF 里的写法加入，记得到“文献 → 核对”里再看一眼。', 'Each is looked up on Crossref by title first (the title is sent to Crossref); entries not found are added as printed, so check them under References → Check.') }));
+  if (R.assets) out.push(partCard(R, 15, assetPanel(R, { it, redraw, runEq: () => tk.run(t('AI 正在把公式还原成 LaTeX…', 'Rebuilding equations as LaTeX…'), async (ctx) => { await eqTex(R, ctx); touch(); redraw(); }) }), { note: t('按图注、表题和公式编号从原页截出来，编号和标题是原文的。表格拆成了单元格，可以改、复制到 Excel；公式的 LaTeX 是 AI 照着截图里的文字还原的，请对着截图核对。勾选的表格和公式会放进“素材”。漏了的可以从原页框选补上。', 'Cropped from the page by caption and equation number; numbers and captions are as printed. Tables are split into cells you can edit or copy to Excel. Equation LaTeX is rebuilt by the AI from the text in the crop; check it against the picture. Ticked tables and equations go to Materials. Crop anything missed from the page.') }));
   out.push(row(btn(t('把勾选的放进去', 'Add the ticked parts'), () => applyOther(w, R, tk, redraw), 'main')));
   return out;
 }
@@ -357,13 +382,14 @@ function applyOther(w, R, tk, redraw) {
       if (P(14) && R.struct) { if (w.outline?.items?.length) w.outlineOld = { at: now, outline: w.outline }; w.outline = { at: now, from: 'skeleton', model: R.name, items: R.struct.secs.map((s) => ({ id: uid(), title: s.generic || s.head, level: s.level, goal: s.role, share: s.share || 0, paras: s.paras.map((p) => ({ id: uid(), point: p.how || roleName(p.role), role: p.role, ev: [], tpl: true })) })) }; done[14] = now; }
       if (P(8) && R.mats) { let k = 0; for (const x of R.mats.filter((y) => y.on && y.text.trim() && !w.mats.some((m) => m.text.startsWith(y.text)))) { w.mats.push({ id: uid(), kind: x.kind, title: `${clip(R.name, 30)}：${x.title}`, text: `${x.text}\n\n（${R.name}${x.page ? t(`，第 ${x.page} 页`, `, p. ${x.page}`) : ''}）`, date: today(), from: `${t('拆文章', 'Take apart')} · ${R.name}`, ai: true }); k++; } if (k) done[8] = now; }
       if (P(9) && R.terms) { const G = (w.glossary ||= []); let k = 0; for (const x of R.terms.filter((y) => y.on)) { if (G.some((g) => loose(g.term) === loose(x.term))) continue; G.push({ id: uid(), term: x.term, zh: x.zh, meaning: x.meaning, from: R.name, page: x.page, item: R.item }); k++; } if (k) done[9] = now; }
+      if (P(15) && R.assets) { const k = assetsToMats(w, R); if (k) done[15] = now; }
       if (P(10) && R.refs) {
         const xs = R.refs.filter((x) => x.on && !inBib(x)); let k = 0; let db = 0; let added = 0;
         await pool(xs, 2, async (x) => { let hit = null; try { hit = (await search(`${x.title} ${x.authors[0]?.family || ''}`, 3, signal)).find((y) => sameTitle(y.title, x.title) && (!x.year || !y.year || Math.abs(Number(y.year) - Number(x.year)) <= 1)) || null; } catch (e) { if (e.name === 'AbortError') throw e; } if (!inBib(hit || x)) { addToBib(hit || { ...x, type: 'journal-article' }); added++; if (hit) db++; } x.on = false; x.added = true; say(t(`已加入 ${++k} / ${xs.length} 条文献`, `${k} of ${xs.length} references added`)); });
         if (xs.length) { done[10] = now; toast(t(`加进 .bib ${added} 条（${db} 条用了 Crossref 的正式信息${xs.length > added ? `，${xs.length - added} 条 .bib 里已经有了` : ''}）`, `${added} entries added to .bib (${db} from Crossref records${xs.length > added ? `; ${xs.length - added} were already there` : ''})`), 'good', 8000); }
       }
       R.done = { ...(R.done || {}), ...done }; for (const n of Object.keys(done)) R.put[n] = false; touch(); redraw();
-      const where = { 1: ['读文献 → 笔记卡', 'Reading → Cards', 'write/reading'], 4: ['大纲 → 范文结构', 'Outline → Model papers', 'write/outline'], 14: ['大纲', 'Outline', 'write/outline'], 8: ['素材', 'Materials', 'write/material'], 9: ['规范 → 术语表', 'Conventions → Glossary', 'write/norms'] };
+      const where = { 1: ['读文献 → 笔记卡', 'Reading → Cards', 'write/reading'], 4: ['大纲 → 范文结构', 'Outline → Model papers', 'write/outline'], 14: ['大纲', 'Outline', 'write/outline'], 8: ['素材', 'Materials', 'write/material'], 9: ['规范 → 术语表', 'Conventions → Glossary', 'write/norms'], 15: ['素材', 'Materials', 'write/material'] };
       const ns = [...new Set(Object.keys(done).map((n) => ({ 2: 1, 3: 1, 5: 4, 6: 4, 7: 4 }[n] || Number(n))))].filter((n) => where[n]);
       if (!Object.keys(done).length) toast(t('没有勾选要放进去的内容', 'Nothing ticked to add'), 'bad');
       else if (ns.length) toast(h('span', t('已放进：', 'Added to: '), ns.map((n, i) => [i ? t('、', ', ') : '', h('a', { href: '#/' + where[n][2] }, t(where[n][0], where[n][1]))])), 'good', 10000);

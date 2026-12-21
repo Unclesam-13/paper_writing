@@ -87,6 +87,9 @@ import { task as jobTask, running } from '../js/jobs.js';
 import { W, insertInto, pointLines, paraKey, rewritePara, freshKey } from '../js/views/write/common.js';
 import { refsAt, parseAuthors, sameTitle, pageChunks } from '../js/views/write/split.js';
 import { chat } from '../js/ai.js';
+import { extractPdf, toLines } from '../js/figx.js';
+import { tabularRows, srcAssets, assetIssues } from '../js/views/write/assets.js';
+import { makeTestPdf } from './pdfgen.js';
 import { symbolsOf, abbrevsOf, zhChecks } from '../js/views/write/norms.js';
 import { parseRefs, planRefs } from '../js/views/write/read.js';
 import { vaultNote } from '../js/views/write/progress.js';
@@ -174,6 +177,21 @@ await test('AI 回空：说清是思考用完了输出长度还是中途断了�
     window.fetch = async () => new Response(JSON.stringify({ error: { message: 'context too long' } }), { headers: { 'content-type': 'application/json' } }); eq(await err(), 'context too long');
   } finally { window.fetch = oldFetch; if (oldAi === null) localStorage.removeItem('pw.ai'); else localStorage.setItem('pw.ai', oldAi); }
   const cs = pageChunks(`[page 1]\n${'a'.repeat(7000)}\n\n[page 2]\n${'b'.repeat(7000)}\n\n[page 3]\nshort`, 12000); eq(cs.map((c) => [c.from, c.to]), [[1, 1], [2, 3]]);
+});
+await test('图表公式：按图注定位矢量图、三线表拆成单元格、按编号找公式、“Fig. 1 shows”不当图注', async () => {
+  const { assets } = await extractPdf(makeTestPdf()); const F = assets.filter((a) => a.k === 'fig'); const T = assets.filter((a) => a.k === 'tab'); const Q = assets.filter((a) => a.k === 'eq');
+  eq(F.map((a) => [a.label, a.page]), [['Fig. 1', 1], ['Fig. 2', 2]]); eq(F[0].title, 'RMSE versus SNR for the proposed estimator and the MUSIC baseline.');
+  const b = F[0].box; yes(b.x0 <= 60 && b.x1 >= 284 && b.x1 < 300 && b.y0 > 190 && b.y0 <= 206 && b.y1 >= 350 && b.y1 < 362, JSON.stringify(b)); const b2 = F[1].box; yes(b2.x0 < 100 && b2.x1 > 505 && b2.y0 < 120 && b2.y1 < 278, JSON.stringify(b2));
+  eq(T.map((a) => [a.label, a.title, a.head]), [['TABLE I', 'SIMULATION PARAMETERS', 1]]); eq(T[0].rows, [['Parameter', 'Value', 'Unit'], ['Elements', '8', '-'], ['Snapshots', '200', '-'], ['Spacing', '0.5', 'lambda']]);
+  eq(Q.map((a) => a.no), ['1', '2']); eq(Q[0].hint, 'y(t) = A x(t) + n(t)'); eq(Q[1].hint.split('\n'), ['P', 'SNR =', 'N + 1']); yes(/modelled/.test(Q[0].ctx), Q[0].ctx);
+  for (const a of assets) yes(a.blob instanceof Blob && a.blob.size > 200, a.label);
+  const z = toLines([{ s: '图 3 中的曲线表明误差随着信噪比升高而下降，而且我们的方法在每个信噪比下都更低', x0: 50, x1: 300, y0: 92, y1: 102, base: 100, size: 10 }]); yes(!/^图 3 .*/.test('') && z.length === 1);
+});
+await test('稿件里的图、表、公式：表格拆格、公式按环境编号、没引用的标出来', () => {
+  eq(tabularRows('\\begin{table}\\caption{X}\\begin{tabular}{l|cc}\\toprule\nMethod & RMSE & Time \\\\\\midrule\nOurs & \\textbf{0.8} & 1.3 \\\\\n\\multicolumn{2}{c}{MUSIC} & 4.0 \\\\ % note\n\\bottomrule\\end{tabular}\\end{table}'), [['Method', 'RMSE', 'Time'], ['Ours', '0.8', '1.3'], ['MUSIC', '', '4.0']]);
+  const d = PT('\\documentclass{article}\\begin{document}\\section{A}\nSee Fig.~\\ref{fig:a} and (\\ref{eq:b}).\n\\begin{figure}\\includegraphics{x.png}\\caption{Cap}\\label{fig:a}\\end{figure}\n\\begin{equation}\\label{eq:a} y = x \\end{equation}\n\\begin{align} a &= b \\\\ c &= d \\nonumber \\\\ e &= f \\label{eq:b} \\end{align}\n\\[ z = 1 \\]\n\\begin{table}\\begin{tabular}{cc}1&2\\end{tabular}\\end{table}\n\\end{document}');
+  const A = srcAssets(d); eq(A.map((a) => [a.k, a.no, a.key, a.refd]), [['fig', '1', 'fig:a', true], ['tab', '1', '', false], ['eq', '1', 'eq:a', false], ['eq', '2–3', 'eq:b', true], ['eq', '', '', false]]);
+  yes(A[3].tex.startsWith('\\begin{aligned}') && !A[3].tex.includes('\\label'), A[3].tex); eq(assetIssues(A).map((x) => x.text.replace(/\s/g, '')), ['表1没有标题（\\caption）', '表1没有\\label，正文没法引用它'].map((s) => s.replace(/\s/g, '')));
 });
 if (keep) localStorage.setItem('pw.last', keep);
 
