@@ -89,12 +89,12 @@ export async function copyText(s) {
 }
 
 // ---------- 轻提示 ----------
-export function toast(msg, kind = '') {
+export function toast(msg, kind = '', ms = 0) {
   let box = document.getElementById('toasts');
   if (!box) { box = h('div', { id: 'toasts', role: 'status', 'aria-live': 'polite' }); document.body.append(box); }
   const el = h('div.toast', { class: kind }, msg);
-  box.append(el);
-  setTimeout(() => el.remove(), kind === 'bad' ? 8000 : 3600);
+  box.append(el); el.addEventListener('click', (e) => { if (e.target.tagName === 'A') el.remove(); });
+  setTimeout(() => el.remove(), ms || (kind === 'bad' ? 8000 : 3600));
 }
 
 // ---------- 对话框 ----------

@@ -127,7 +127,7 @@ const LEVELS = { part: 0, chapter: 0, section: 1, subsection: 2, subsubsection: 
 const slug = (s) => detex(s).toLowerCase().replace(/[^a-z0-9\u3400-\u9fff]+/g, '-').replace(/^-|-$/g, '') || 'sec';
 
 export function parse(flat, { markdown = false } = {}) {
-  const raw = flat.text; const masked = markdown ? raw : maskComments(raw);
+  const raw = flat.text; const masked = markdown ? raw.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' ')) : maskComments(raw);
   const d = { raw, masked, flat, title: '', sections: [], paras: [], cites: [], labels: [], refs: [], floats: [], bibFiles: [], bibitems: [] };
   let bodyFrom = 0; let bodyTo = raw.length;
   if (!markdown) {
@@ -141,9 +141,9 @@ export function parse(flat, { markdown = false } = {}) {
   // ---- 章节 ----
   const heads = [];
   if (markdown) {
-    for (const m of raw.matchAll(/^(#{1,6})\s+(.+)$/gm)) {
+    for (const m of masked.matchAll(/^(#{1,6})\s+(.+)$/gm)) {
       if (m[1].length === 1 && !d.title) { d.title = m[2].trim(); continue; }
-      heads.push({ level: Math.max(1, m[1].length - 1), title: m[2].trim(), from: m.index, bodyFrom: m.index + m[0].length });
+      const title = m[2].replace(/\s*\{#[^}]*\}\s*$/, '').trim(); heads.push({ level: Math.max(1, m[1].length - 1), title, abstract: /^(abstract|摘要)$/i.test(title), from: m.index, bodyFrom: m.index + m[0].length });
     }
   } else {
     const abs = masked.match(/\\begin\{abstract\}/);
@@ -175,7 +175,7 @@ export function parse(flat, { markdown = false } = {}) {
     let pos = a; let cur = null; let skip = null;
     const close = () => {
       if (cur) {
-        const text = raw.slice(cur[0], cur[1]); const plain = markdown ? text.trim() : detex(masked.slice(cur[0], cur[1]));
+        const text = raw.slice(cur[0], cur[1]); const plain = markdown ? masked.slice(cur[0], cur[1]).replace(/\[@([^\]]+)\]/g, '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim() : detex(masked.slice(cur[0], cur[1]));
         if ((plain.match(/[A-Za-z\u3400-\u9fff]/g) || []).length >= 12) d.paras.push({ n: ++n, from: cur[0], to: cur[1], text, plain, sec: sec ? sec.index : -1, words: countWords(plain) });
       }
       cur = null;
@@ -188,7 +188,7 @@ export function parse(flat, { markdown = false } = {}) {
         const f = markdown ? null : ml.match(floatRe);
         if (f) { close(); const tail = ml.slice(f.index); if (!new RegExp(`\\\\end\\{${f[1]}`).test(tail)) skip = f[1]; }
         else if (!cur && /^\s*\\label\s*\{[^}]*\}\s*$/.test(ml)) { /* 标题后单独一行的 \label 不算正文 */ }
-        else if (ml.trim()) { const s = pos + (ml.length - ml.trimStart().length); const e = pos + ml.trimEnd().length; cur = cur ? [cur[0], e] : [s, e]; }
+        else if (ml.trim() && !(markdown && /^\s*!\[/.test(ml))) { const s = pos + (ml.length - ml.trimStart().length); const e = pos + ml.trimEnd().length; cur = cur ? [cur[0], e] : [s, e]; }
       }
       pos += line.length + 1;
     }
@@ -219,6 +219,12 @@ export function parse(flat, { markdown = false } = {}) {
       d.bibitems.push({ key: m[1].trim(), from: m.index, text: detex(masked.slice(m.index + m[0].length, Number.isFinite(end) ? end : undefined).replace(/\\newblock/g, ' ')) });
     });
     const gp = masked.match(/\\graphicspath\s*\{((?:\s*\{[^}]*\})+)\s*\}/); d.graphicsPath = gp ? [...gp[1].matchAll(/\{([^}]*)\}/g)].map((x) => x[1]) : [];
+  }
+  if (markdown) {
+    for (const m of masked.matchAll(/\[(@[^\]]+)\]/g)) d.cites.push({ cmd: 'pandoc', keys: m[1].split(/[;,]/).map((x) => x.trim().replace(/^@/, '')).filter(Boolean), from: m.index, to: m.index + m[0].length });
+    for (const m of masked.matchAll(/\\([A-Za-z]*cite[A-Za-z]*)\*?\s*(?:\[[^\]]*\])*\s*\{([^}]+)\}/g)) d.cites.push({ cmd: m[1], keys: m[2].split(',').map((x) => x.trim()).filter(Boolean), from: m.index, to: m.index + m[0].length });
+    for (const m of masked.matchAll(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)(?:\{#([^}\s]+)[^}]*\})?/g)) d.floats.push({ type: 'figure', from: m.index, to: m.index + m[0].length, caption: m[1], label: m[3] || '', images: [m[2]] });
+    d.graphicsPath = [];
   }
   d.words = d.paras.reduce((a, p) => a + p.words, 0);
   return d;

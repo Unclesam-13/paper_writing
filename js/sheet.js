@@ -1,14 +1,14 @@
 // 稿件窗格：带高亮的编辑器 + 选中文字后的 AI 操作
 // Manuscript pane: highlighted editor plus AI actions on a selection
 
-import { h, t, on, emit, fill, toast, prefs } from './core.js';
+import { h, t, on, emit, fill, toast, prefs, debounce } from './core.js';
 import { S, doc, file, texFiles, bibFiles, setText, changed, saveCopy, secName } from './store.js';
 import { commentStart, toFile, toDoc, lineOf } from './latex.js';
-import { askItems, runner } from './ai.js';
+import { askItems, runner, chat, one, aiReady } from './ai.js';
 import { queue, editCard, pending } from './edits.js';
 import { brief, goalHint, styleHint } from './context.js';
 
-let path = ''; let lines = []; let ta; let pre; let box; let fileSel; let secSel; let bar; let tray; let info; let work; let root;
+let path = ''; let lines = []; let ta; let pre; let box; let fileSel; let secSel; let bar; let tray; let info; let work; let root; let ghost; let sug = null;
 
 // ---------- 高亮 ----------
 const TOK = /(\\(?:section|subsection|subsubsection|chapter|paragraph|begin|end)\*?(?:\{[^}]*\})?)|(\\[A-Za-z]*(?:cite|ref|label)[A-Za-z]*\*?(?:\[[^\]]*\])?\{[^}]*\})|(\\[A-Za-z]+\*?|\\.)|(\$(?:\\.|[^$\\])*\$)|(\[TO ADD:[^\]]*\]|【待补[^】]*】)|([{}])/g;
@@ -66,7 +66,7 @@ const ACTS = [
 function pick() {
   const s = selection(); const many = s && s.text.trim().length > 3; bar.hidden = !many; if (!many) return;
   fill(bar, h('span', t(`选中 ${s.text.length} 字符`, `${s.text.length} characters selected`)), ACTS.map(([id, name, how]) => h('button', { type: 'button', onclick: () => rewrite(name(), how) }, name())),
-    h('button', { type: 'button', onclick: () => custom() }, t('自己提要求…', 'Your instruction…')), h('button', { type: 'button', onclick: () => emit('ask-selection', s) }, t('问 AI', 'Ask AI')));
+    h('button', { type: 'button', onclick: () => custom() }, t('自己提要求…', 'Your instruction…')), h('button', { type: 'button', onclick: () => emit('suggest-cite', s) }, t('推荐引用', 'Suggest citations')), h('button', { type: 'button', onclick: () => emit('ask-selection', s) }, t('问 AI', 'Ask AI')));
 }
 function custom() {
   const inp = h('input', { type: 'text', placeholder: t('比如：把被动语态改成主动', 'For example: change passive voice to active'), 'aria-label': t('修改要求', 'Instruction') }); const go = () => { if (inp.value.trim()) rewrite(t('自定义修改', 'Custom edit'), inp.value.trim()); };
@@ -84,6 +84,25 @@ async function rewrite(name, how) {
   const es = queue([{ old: s.text, new: items[0].new, why: items[0].why, task: name, at }]); fill(out, es.length ? es.map((e) => editCard(e)) : h('p.note', t('没有需要改的地方', 'Nothing needs changing')));
 }
 
+// ---------- 续写建议：停笔一会儿或按 Alt+/，在光标处给出下一句，Tab 接受 ----------
+const autoOn = () => prefs.get('suggest', false);
+function hideSug() { sug?.ctl.abort(); sug = null; if (ghost) ghost.hidden = true; }
+async function suggest(manual) {
+  if (!S.p || !aiReady()) { if (manual) toast(t('先在“设置”里接上 AI', 'Connect an AI in Settings first'), 'bad'); return; }
+  const at = ta.selectionStart; if (at !== ta.selectionEnd) return; const s = ta.value; const line = s.slice(s.lastIndexOf('\n', at - 1) + 1, at);
+  if (!manual && (!/^\s*$/.test(s.slice(at, (s.indexOf('\n', at) + 1 || s.length + 1) - 1)) || line.trim().length < 30 || /^\s*[%\\]/.test(line))) return;
+  hideSug(); const me = { ctl: new AbortController(), at }; sug = me; ghost.hidden = false; fill(ghost, h('small', t('正在想下一句…', 'Thinking of the next sentence…')));
+  try {
+    const d = doc(); const pos = toDoc(d.flat, path, at); const near = d.paras.filter((p) => p.to >= pos - 900 && p.from <= pos + 300);
+    const r = await chat({ task: t('续写建议', 'Continue writing'), signal: me.ctl.signal, system: `Task: suggest how the author's text continues at the cursor: at most ONE sentence, in the same language, terms and style. Never invent numbers, results or citations; if the next sentence would need them, stop before them or return nothing. If unsure, return nothing.${goalHint(near)}${styleHint()}\nReturn: <s>the continuation, starting exactly where the text stops</s>, or the word NONE.`, user: `Title: ${d.title}\n\nText before the cursor:\n${s.slice(Math.max(0, at - 2500), at)}\n\nText after the cursor:\n${s.slice(at, at + 300) || '(end)'}` });
+    if (sug !== me) return; let x = (one(r, 's')?.text || '').replace(/\n+/g, ' '); if (!x || /^none$/i.test(x)) { hideSug(); if (manual) toast(t('这里没有合适的续写', 'No suggestion here')); return; }
+    if (/[A-Za-z0-9.,;:)]$/.test(s.slice(0, at)) && /^[A-Za-z(\\$]/.test(x)) x = ' ' + x; me.text = x;
+    fill(ghost, h('span.paper', x), h('small', t('Tab 接受 · Esc 忽略', 'Tab to accept · Esc to dismiss')));
+  } catch (e) { if (sug === me) { hideSug(); if (e.name !== 'AbortError' && manual) toast(e.message, 'bad'); } }
+}
+const later2 = debounce(() => { if (autoOn() && document.activeElement === ta) suggest(false); }, 2500);
+function acceptSug() { const x = sug?.text; const at = sug?.at; hideSug(); if (!x || ta.selectionStart !== at) return; const f = file(path); setText(path, f.text.slice(0, at) + x + f.text.slice(at), { from: 'insert' }); requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(at + x.length, at + x.length); }); }
+
 function find(q, back) {
   if (!q) return; const s = ta.value.toLowerCase(); const x = q.toLowerCase(); let i = back ? s.lastIndexOf(x, Math.max(0, ta.selectionStart - 1)) : s.indexOf(x, ta.selectionEnd); if (i < 0) i = back ? s.lastIndexOf(x) : s.indexOf(x);
   if (i < 0) { toast(t('没找到', 'Not found')); return; } ta.setSelectionRange(i, i + q.length); box.scrollTop = Math.max(0, point(i) - box.clientHeight * 0.3);
@@ -97,13 +116,13 @@ export function mountSheet(el) {
     secSel = h('select', { 'aria-label': t('章节', 'Section'), onchange: () => { const s = doc().sections[Number(secSel.value)]; secSel.value = ''; if (s) { const a = toFile(doc().flat, s.from); jump({ file: a.file, from: a.pos, to: a.pos }); } } });
     const q = h('input.find', { type: 'search', placeholder: t('查找', 'Find'), 'aria-label': t('在稿件里查找', 'Find in manuscript'), onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); find(q.value, e.shiftKey); } } });
     info = h('span.stat'); ta = h('textarea', { spellcheck: 'false', 'aria-label': t('稿件源码', 'Manuscript source'), autocapitalize: 'off', autocomplete: 'off' }); pre = h('div.hl', { 'aria-hidden': 'true' });
-    const size = prefs.get('edSize', 14); box = h('div.ed', { style: { '--ed-size': size + 'px' } }, h('div.ed-in', pre, ta)); bar = h('div.selbar', { hidden: true }); tray = h('div.tray', { hidden: true });
+    const size = prefs.get('edSize', 14); box = h('div.ed', { style: { '--ed-size': size + 'px' } }, h('div.ed-in', pre, ta)); bar = h('div.selbar', { hidden: true }); tray = h('div.tray', { hidden: true }); ghost = h('div.ghost', { hidden: true, 'aria-live': 'polite' });
     const zoom = (n) => { const v = Math.min(22, Math.max(11, prefs.get('edSize', 14) + n)); prefs.set('edSize', v); box.style.setProperty('--ed-size', v + 'px'); };
-    ta.addEventListener('input', () => { paint(); setText(path, ta.value, { from: 'editor' }); later(); });
+    ta.addEventListener('input', () => { paint(); setText(path, ta.value, { from: 'editor' }); later(); hideSug(); later2(); });
     ta.addEventListener('compositionstart', () => box.classList.add('composing')); ta.addEventListener('compositionend', () => box.classList.remove('composing'));
     ta.addEventListener('mouseup', () => setTimeout(pick)); ta.addEventListener('keyup', pick);
-    ta.addEventListener('keydown', (e) => { if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && ta.selectionStart !== ta.selectionEnd) return; if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveCopy(); } if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); q.focus(); q.select(); } });
-    fill(el, h('div.sheet-bar', fileSel, secSel, q, h('span.grow'), info, h('button.icon', { type: 'button', 'aria-label': t('字小一点', 'Smaller text'), onclick: () => zoom(-1) }, 'A−'), h('button.icon', { type: 'button', 'aria-label': t('字大一点', 'Larger text'), onclick: () => zoom(1) }, 'A+')), box, bar, tray);
+    ta.addEventListener('keydown', (e) => { if (sug?.text && e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); acceptSug(); return; } if (sug && e.key === 'Escape') { e.preventDefault(); hideSug(); return; } if (e.altKey && (e.key === '/' || e.code === 'Slash')) { e.preventDefault(); suggest(true); return; } if (e.key === 'Tab' && !e.shiftKey && !e.ctrlKey && !e.altKey && ta.selectionStart !== ta.selectionEnd) return; if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveCopy(); } if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); q.focus(); q.select(); } });
+    fill(el, h('div.sheet-bar', fileSel, secSel, q, h('span.grow'), info, h('button.icon.sug', { type: 'button', 'aria-pressed': String(autoOn()), title: t('停笔 2.5 秒自动给出下一句；不开也能随时按 Alt+/', 'Suggest the next sentence after a 2.5 s pause; Alt+/ works any time'), onclick: (e) => { prefs.set('suggest', !autoOn()); e.currentTarget.setAttribute('aria-pressed', String(autoOn())); toast(autoOn() ? t('已打开续写建议。会按次数消耗 AI 额度。', 'Suggestions on. Each one uses your AI quota.') : t('已关闭续写建议，按 Alt+/ 仍可手动要', 'Suggestions off; Alt+/ still works')); } }, t('续写', 'Suggest')), h('button.icon', { type: 'button', 'aria-label': t('字小一点', 'Smaller text'), onclick: () => zoom(-1) }, 'A−'), h('button.icon', { type: 'button', 'aria-label': t('字大一点', 'Larger text'), onclick: () => zoom(1) }, 'A+')), box, ghost, bar, tray);
     load(file(path) && (texFiles().includes(file(path))) ? path : S.p.main);
   };
   let timer; const later = () => { clearTimeout(timer); timer = setTimeout(() => { if (S.p) { secs(); marks(); stat(); } }, 400); };

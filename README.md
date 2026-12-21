@@ -1,6 +1,6 @@
 # Paper Writing · 论文写作
 
-打开 LaTeX 稿件，把导师意见、AI 改法、参考文献核对和投稿前检查放在一处。**AI 只提修改，每一处都要你点“接受”才会写进去，原稿始终不动。**
+从构思、大纲、读文献一路写到初稿；或者打开已有的 LaTeX 稿件，把导师意见、AI 改法、参考文献核对和投稿前检查放在一处。**AI 只提修改，每一处都要你点“接受”才会写进去，原稿始终不动。**
 
 **在线使用：<https://unclesam-13.github.io/paper_writing/>**（建议用 Edge 或 Chrome）
 
@@ -8,9 +8,10 @@
 
 ## 怎么开始
 
-1. 打开上面的网址，点“打开稿件文件夹”，选你的 LaTeX 文件夹。想先试试，就点“看示例稿件”。
+1. 打开上面的网址。从零开始写，点“从头写一篇”，选模板（IEEE、Elsevier、ACM、中文期刊、中文学位论文，或者先用 Markdown 写）；改已有的稿子，点“打开稿件文件夹”。想先试试，就点“看示例稿件”。
 2. 到“设置 → AI 接口”，选服务商，填密钥和模型，点“测试连接”。不填也能用标了 ◇ 的功能。
-3. 改完点右上角“存成新副本”。只改了一个文件，会在旁边存成 `main_改_日期.tex`；改了多个文件，会存成 `改稿_日期` 文件夹。也可以“导出压缩包”，上传到 Overleaf。
+3. 改完点右上角“存成新副本”。只改了一个文件，会在旁边存成 `main_改_日期.tex`；改了多个文件，会存成 `改稿_日期` 文件夹。也可以“导出压缩包”，上传到 Overleaf。新建的稿件第一次保存时会让你选一个文件夹，在里面新建子文件夹存放；之后磁盘上的文件没被别处改过就直接更新，改过就另存一份。
+4. AI 任务在后台运行：点了之后可以去别的页面，顶栏会显示“AI 运行中”，做完会提示“去看看”。关掉或刷新网页才会中断。
 
 ## 能做什么
 
@@ -18,6 +19,7 @@
 
 | 页面 | 功能 |
 |---|---|
+| 起草 | 新建：◇ 按模板生成骨架，◇ 不选文件夹也能开始，◇ Markdown 写作再转 LaTeX；素材：◇ 导入 Word、Markdown、PDF、CSV 和科研工作台里的灵感、实验、数据、会议笔记；构思：一句话贡献（AI 只追问）、研究问题卡、检查贡献点能不能被证明；大纲：范文拆结构、按目标期刊生成到段落、◇ 拖动调整、写进稿件当骨架、证据地图、◇ 篇幅预算；读文献：批量检索、◇ 导入 Zotero（BibTeX、RIS、CSL JSON）、带页码的阅读笔记卡、对比表、相关工作分组、研究空白；写作：◇ 写作向导、要点扩成段落、引言五步、讨论清单、卡住时提问、推荐引用；图表公式：从实验记录起草方法、◇ CSV 转表格并核对结果描述里的数字、图注和子图代码、用话描述公式；规范：◇ 符号表、◇ 缩写和术语统一、◇ 中文写作规范；中英对照；进度：◇ 每节状态看板和分工、◇ 每日字数和专注计时、◇ 快照和退回、◇ 待办和状态同步到科研工作台、◇ 导出 Word |
 | 稿件 | ◇ 读分文件稿件（`\input`）；◇ 自动读出稿子里的批注和 TODO；◇ 导入科研工作台（Obsidian）里的稿件和文献；◇ 网页内编辑，带 LaTeX 高亮 |
 | 返修 | 意见整理成路线图，每条选策略；AI 给“原文 → 改成”，逐条接受；◇ 新旧稿红绿对比；◇ 导出“找到 / 改成”清单；核实“说改了”是否真改了；起草回复信，检查漏答 |
 | 论证 | 动笔前逐章提问；多视角提问补提纲；本节目标；反向提纲；论断强度检查和论断账本；◇ 待补清单 |
@@ -48,6 +50,8 @@
 
 - 直接读写文件夹需要 Edge 或 Chrome。其他浏览器会改成选文件和下载压缩包。
 - 新旧稿对比显示在网页里，可以打印成 PDF，但不是 latexdiff 那种排版后的对比稿。
+- 导出的 Word 里公式是近似的文字形式，正式投稿请用 LaTeX 编译的 PDF。
+- 模板只用 TeX Live 自带的文档类，投稿前请换成期刊官方模板。
 - 扫描版 PDF 读不出文字。
 - Crossref 和 OpenAlex 没收录的文献（不少中文文献、书和会议论文）会显示“没查到”，不代表是假的。
 - OpenAlex 不填密钥时每天的免费次数有限。
@@ -72,15 +76,17 @@ powershell -ExecutionPolicy Bypass -File tools\serve.ps1
 
 ## English
 
-Open a LaTeX manuscript and handle supervisor comments, AI edits, reference checks and pre-submission checks in one place. **The AI only proposes. Nothing goes in until you accept it, and your original files are never touched.**
+Go from idea, outline and reading to a first draft, or open a LaTeX manuscript and handle supervisor comments, AI edits, reference checks and pre-submission checks in one place. **The AI only proposes. Nothing goes in until you accept it, and your original files are never touched.**
 
 **Use it online: <https://unclesam-13.github.io/paper_writing/>** (Edge or Chrome recommended)
 
-1. Click “Open a manuscript folder”, or try the sample.
+1. Click “Start a new paper” to begin from a template (or in Markdown), or “Open a manuscript folder”, or try the sample.
 2. In Settings → AI service, choose a provider, then add a key and a model. Comparison, rule checks, reference checks and the editor work without AI.
 3. Click “Save a new copy” when done, or export a ZIP for Overleaf.
 
-What it covers: comment roadmap and strategies, sentence-level edits with accept and undo, version comparison, find/replace lists, verification of claimed changes, reply letters, planning interviews, section goals, reverse outlines, a claim ledger, reference and retraction checks, missing citations, claim-to-source comparison, questions across PDFs with page numbers, simulated reviewers, proofreading, style matching, a phrase bank, Chinese notes to English, journal checklists, an AI-use log with a disclosure statement, journal search and editable slides.
+Drafting from scratch: templates, materials, a one-sentence contribution and problem card, outlines down to paragraphs with an evidence map and length budget, model-paper structure, batch search, Zotero import, reading cards with page-checked quotes, comparison tables, related-work groups, research gaps, points-to-paragraphs, a five-step introduction, a discussion checklist, citation suggestions, method and results from your records and data (numbers checked), captions, equations from words, notation and terminology checks, Chinese writing conventions, bilingual drafting, a section board with owners, daily word counts, snapshots, Obsidian sync and Word export. AI tasks keep running in the background when you switch pages.
+
+Revising: comment roadmap and strategies, sentence-level edits with accept and undo, version comparison, find/replace lists, verification of claimed changes, reply letters, planning interviews, section goals, reverse outlines, a claim ledger, reference and retraction checks, missing citations, claim-to-source comparison, questions across PDFs with page numbers, simulated reviewers, proofreading, style matching, a phrase bank, Chinese notes to English, journal checklists, an AI-use log with a disclosure statement, journal search and editable slides.
 
 Privacy: there is no server and no analytics. Manuscripts, PDF text and your key stay in your browser. Relevant passages go to the AI provider you choose; titles and keywords go to Crossref and OpenAlex when you look up literature.
 

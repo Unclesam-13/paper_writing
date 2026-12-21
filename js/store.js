@@ -69,7 +69,7 @@ const blank = (name) => ({
   id: uid(), name, main: '', createdAt: Date.now(), updatedAt: Date.now(), files: [],
   comments: [], edits: [], roadmap: null, outline: null, claims: [], goals: {}, interview: [], plan: null, angles: [],
   refs: {}, gaps: [], lib: [], support: [], clash: null, reviews: [], language: {}, checklist: null, journals: null, slides: null,
-  letter: null, chat: [], log: [], target: '',
+  letter: null, chat: [], log: [], target: '', w: {},
 });
 
 /** list: [{path, blob}] */
@@ -164,6 +164,36 @@ export function pickInput({ webkitdirectory = false, accept = '', multiple = tru
   inp.addEventListener('change', () => { const fs = [...inp.files]; inp.remove(); if (onFiles) onFiles(fs); else importFiles(fs.map((f) => ({ path: f.webkitRelativePath || f.name, blob: f }))); });
   document.body.append(inp); inp.click();
 }
+/** 在浏览器里新建一篇稿件，不需要先选文件夹。files: [{path, text}] */
+export async function createProject(name, files, extra = {}) {
+  const p = blank(name); Object.assign(p, extra, { owned: true });
+  for (const f of files) p.files.push({ path: f.path, kind: 'text', text: f.text, orig: '', eol: '\n', size: f.text.length });
+  p.main = extra.main || files[0].path; await activate(p); return S.p;
+}
+/** 往稿件里加一个新文件（比如 Markdown 转出的 main.tex），已有就更新文字 */
+export function addTextFile(path, text) { const f = file(path); if (f) return setText(path, text, { from: 'gen' }); S.p.files.push({ path, kind: 'text', text, orig: '', eol: '\n', size: text.length }); rev++; touch(); emit('project'); return true; }
+/** 新建的稿件第一次存盘：在选的文件夹里新建一个子文件夹，之后都存到这里 */
+export async function saveToNewFolder() {
+  let dir; try { dir = await window.showDirectoryPicker({ id: 'paper-new', mode: 'readwrite' }); } catch { return false; }
+  const stem = S.p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'paper'; let name = stem; for (let i = 2; await exists(dir, name); i++) name = `${stem}_${i}`;
+  const root = await dir.getDirectoryHandle(name, { create: true });
+  for (const f of S.p.files) { let d = root; for (const part of dirName(f.path).split('/').filter(Boolean)) d = await d.getDirectoryHandle(part, { create: true }); await writeTo(d, baseName(f.path), f.kind === 'text' ? out(f) : await db.get('blobs', `${S.p.id}/${f.path}`)); if (f.kind === 'text') f.orig = f.text; }
+  S.p.hasDir = true; await db.put('kv', 'dir:' + S.p.id, root); touch(); emit('text', { path: '', from: 'save' }); toast(t(`已存到新文件夹 ${name}`, `Saved to a new folder: ${name}`), 'good'); return true;
+}
+/** 自己新建的稿件：磁盘上的文件和上次存的一样才覆盖，别处改过就另存一份 */
+async function saveOwned(dir) {
+  let n = 0; const kept = [];
+  for (const f of changed()) {
+    let d = dir; for (const part of dirName(f.path).split('/').filter(Boolean)) d = await d.getDirectoryHandle(part, { create: true });
+    let disk = null; try { disk = (await (await (await d.getFileHandle(baseName(f.path))).getFile()).text()).replace(/\r\n?/g, '\n'); } catch { /* 新文件 */ }
+    if (disk === null || disk === f.orig) { await writeTo(d, baseName(f.path), out(f)); f.orig = f.text; n++; continue; }
+    const e = extName(f.path); const stem = baseName(f.path).slice(0, -(e.length + 1)); let name = `${stem}_改_${today()}.${e}`; for (let i = 2; await exists(d, name); i++) name = `${stem}_改_${today()}_${i}.${e}`;
+    await writeTo(d, name, out(f)); kept.push(`${f.path} → ${name}`);
+  }
+  touch(); emit('text', { path: '', from: 'save' });
+  if (kept.length) toast(t(`这些文件在别处改过，没有覆盖，另存成了：${kept.join('；')}`, `These files were changed elsewhere, so they were saved as new copies: ${kept.join('; ')}`), 'bad', 12000); else toast(t(`已保存 ${n} 个文件`, `${n} file(s) saved`), 'good');
+}
+
 export async function openDemo() {
   const list = [];
   for (const f of ['main.tex', 'sections/method.tex', 'references.bib']) list.push({ path: 'demo/' + f, blob: await (await fetch('demo/' + f)).blob() });
@@ -178,9 +208,11 @@ async function writeTo(dir, name, data) { const fh = await dir.getFileHandle(nam
 
 export async function saveCopy() {
   const ch = changed(); if (!ch.length) { toast(t('还没有改动', 'Nothing has changed yet')); return; }
+  if (S.p.owned && !S.p.hasDir && canPickFolder()) { if (await saveToNewFolder()) return; await exportZip(); return; }
   const dir = S.p.hasDir ? await db.get('kv', 'dir:' + S.p.id) : null;
   let ok = false; if (dir) { try { ok = (await dir.requestPermission({ mode: 'readwrite' })) === 'granted'; } catch { ok = false; } }
   if (!ok) { await exportZip(); return; }
+  if (S.p.owned) { try { await saveOwned(dir); } catch (e) { toast(t('没能写入文件夹：', 'Could not write to the folder: ') + e.message, 'bad'); } return; }
   try {
     if (ch.length === 1) {
       const f = ch[0]; let d = dir; for (const part of dirName(f.path).split('/').filter(Boolean)) d = await d.getDirectoryHandle(part);

@@ -3,7 +3,7 @@ import { PROVIDERS, aiConf, saveAi, getKey, setKey, listModels, chat, AiError } 
 import { head, btn, row, field, task, seg, check } from '../ui.js';
 
 async function ai(el) {
-  const c = aiConf(); const tk = task(); const dl = h('datalist', { id: 'models' });
+  const c = aiConf(); const tk = task('settings/ai'); const dl = h('datalist', { id: 'models' });
   const base = h('input', { type: 'url', value: c.base, placeholder: 'https://…/v1', spellcheck: 'false' }); const model = h('input', { type: 'text', value: c.model, list: 'models', spellcheck: 'false', placeholder: t('点右边获取列表，或直接填', 'Load the list or type a name') }); const key = h('input', { type: 'password', value: getKey(), autocomplete: 'off', spellcheck: 'false', placeholder: t('在服务商网站申请', 'Get one from the provider') }); const max = h('input', { type: 'number', min: 0, step: 1024, value: c.maxTokens, placeholder: t('不填就用服务商的默认值', 'Leave empty for the provider default') });
   let remember = c.remember !== false; const save = () => { saveAi({ ...aiConf(), base: base.value.trim().replace(/\/(chat\/completions)?\/?$/, ''), model: model.value.trim(), maxTokens: max.value.trim(), remember }); setKey(key.value.trim(), remember); };
   for (const x of [base, model, key, max]) x.addEventListener('change', save);

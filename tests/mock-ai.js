@@ -4,6 +4,35 @@ const real = window.fetch.bind(window); export const calls = [];
 const first = (s) => (s.match(/[^\s].*?[.。](?=\s|$)/s) || [s.slice(0, 120)])[0].trim();
 function reply(sys, user) {
   const ps = [...user.matchAll(/\[P(\d+)\] ([\s\S]*?)(?=\n\n\[P\d+\]|\n\[P\d+\]|\n\n##|$)/g)].map((m) => ({ n: m[1], s: first(m[2]) })); const p = ps[0] || { n: 1, s: 'x' }; const q = ps[ps.length - 1] || p; const has = (x) => sys.includes(x); const nos = [...user.matchAll(/^#(\d+)/gm)].map((m) => m[1]);
+  // ---- 起草 ----
+  const pg = user.match(/\[page (\d+)\]\n?([^\n]{40,})/); const cols = (sys.match(/Columns: (.+?)\. Each cell/) || [])[1]?.split(' | ') || [];
+  if (has('<tip>')) return '<q>Who will read this section first?</q><q>What must they believe afterwards?</q><q>Which figure shows it?</q><tip>Start with the claim, then the evidence.</tip>';
+  if (has('<ok>')) return '<q>Better than which baseline, and by how much?</q><q>Under which conditions does it hold?</q>';
+  if (has('<f name="problem|gap')) return '<f name="problem" verdict="clear"><q></q></f><f name="gap" verdict="vague"><q>Which methods exactly fail?</q></f><f name="method" verdict="missing"><q>What is the key idea?</q></f>';
+  if (has('<quote f="problem')) return `<card><problem>How to estimate directions with few labels.</problem><method>Semi-supervised learning.</method><data>Simulated arrays.</data><result>Error drops.</result><limit>Simulation only.</limit></card><quote f="result" page="${pg ? pg[1] : 1}">${pg ? first(pg[2]) : 'x'}</quote><quote f="method" page="1">This sentence is not in the paper at all.</quote>`;
+  if (has('<card><problem>')) return '<card><problem>Labels are costly.</problem><gap>[TO ADD: which methods fail]</gap><method>Semi-supervised training.</method><evidence>Simulations.</evidence><conclusion>Fewer labels suffice.</conclusion></card>';
+  if (has('<c n="number" verdict="ok|weak|overclaim">')) return '<c n="1" verdict="weak"><need>A real-data experiment.</need><risk>Simulation only.</risk></c>';
+  if (has('<s level="1|2"><head>')) return '<s level="1"><head>Introduction</head><role>Motivates the problem.</role><paras>4</paras></s><s level="1"><head>Never Printed Heading</head><role>x</role><paras>2</paras></s><moves>Context\nGap\nContribution</moves>';
+  if (has('<sec level="1 or 2">')) return '<sec level="1"><title>Introduction</title><goal>Readers see why labels are the bottleneck.</goal><share>15</share><p>Labels are costly.</p><p>[TO ADD: prior methods]</p></sec><sec level="1"><title>Method</title><goal>Readers can reproduce it.</goal><share>30</share><p>We train with few labels.</p></sec><sec level="2"><title>Setup</title><goal>The data are clear.</goal><share>10</share><p>Eight-element array.</p></sec><sec level="1"><title>Results</title><goal>The gain is real.</goal><share>30</share><p>Error drops with labels.</p></sec>';
+  if (has('<p><point>')) return '<p><point>First point of the section.</point><ev>Table 1</ev></p><p><point>Second point of the section.</point><ev></ev></p>';
+  if (has('<e n="number"><use>')) return '<e n="1"><use>M1, nokey</use><need></need></e><e n="2"><use></use><need>A real measurement.</need></e>';
+  if (has('three different search queries')) return 'deep learning direction of arrival\nsemi supervised array processing';
+  if (has('<cell col=')) return cols.map((c, i) => `<cell col="${c}"><text>cell ${i}</text><quote>${i ? 'made up quote that is nowhere' : pg ? first(pg[2]) : ''}</quote><page>${pg ? pg[1] : 1}</page></cell>`).join('');
+  if (has('<g><name>')) return '<g><name>Subspace methods</name><keys>Krim1996, Ghost2000</keys><common>Need many snapshots.</common><weak>Fail at low SNR.</weak><ours>Uses learning.</ours></g>';
+  if (has('<gap><text>')) return '<gap><text>No study tests real arrays with few labels.</text><keys>Krim1996</keys><why>Cards say simulation only.</why></gap>';
+  if (has('<para>')) return '<para>Labels are costly to obtain [TO ADD: cost per label]~\\cite{Krim1996}.</para><notes>不确定标注成本。</notes>';
+  if (has('<intro>')) return '<intro>Direction finding matters~\\cite{Krim1996}.\n\nYet labels are scarce.</intro><notes>缺少引用。</notes>';
+  if (has('<i kind="why|compare')) return '<i kind="why"><text>Why does the gain shrink with more data?</text><keys></keys></i><i kind="compare"><text>Compare with Krim1996.</text><keys>Krim1996</keys></i>';
+  if (has('write the discussion paragraphs')) return '<text>The gain shrinks because the baseline improves [TO ADD: explanation].</text><notes>需要数据。</notes>';
+  if (has('<c key="the paper key">')) { const m = user.match(/\[([^,\]]+), page (\d+)\] ([^\n]{40,})/); return m ? `<c key="${m[1]}"><quote>${first(m[3])}</quote><page>${m[2]}</page><why>Same claim.</why></c>` : 'NONE'; }
+  if (has('write the method / experimental setup')) return '<text>We used an eight-element array sampled at 48 kHz with 999 snapshots.</text><notes>缺少校准步骤。</notes>';
+  if (has('describe these results')) return '<text>Ours reaches 0.82 against 1.91 for MUSIC, a 57% reduction, in 37.5 ms (Table~\\ref{tab:results}).</text>';
+  if (has('<cap>main caption</cap>')) return '<cap>RMSE versus SNR. Ours stays lowest at every SNR.</cap><sub n="1">Low SNR.</sub><sub n="2">High SNR.</sub>';
+  if (has('<tex>')) return '<tex>\\mathrm{RMSE} = \\sqrt{\\frac{1}{K}\\sum_{k=1}^{K} (\\hat{\\theta}_k - \\theta_k)^2}</tex><read>误差等于 K 次估计误差平方的平均再开方。</read><new>K: number of trials</new>';
+  if (has('<s sym=')) return user.split('\n').filter((l) => l.includes(' | ')).map((l, i) => `<s sym="${l.split(' | ')[0]}" verdict="${i ? 'ok' : 'undefined'}"><meaning>meaning ${i}</meaning><why>${i ? '' : 'Never defined.'}</why></s>`).join('');
+  if (has('<t><pref>')) return '<t><pref>dataset</pref><avoid>data set</avoid><why>Both forms are used.</why></t>';
+  if (has("turn the author's Chinese paragraph")) return '<text>English version of the paragraph.</text>'; if (has('into Simplified Chinese so the author')) return '<text>这一段的中文意思。</text>';
+  if (has('<s>the continuation')) return '<s>This makes the estimate robust.</s>';
   if (has('<task comments=')) return `<task comments="${nos.slice(0, 2).join(',')}" sec="1" effort="medium"><title>Clarify the contribution</title><what>List three contributions.</what><after>Other edits depend on it.</after></task>` + nos.map((n) => `<strategy comment="${n}" pick="accept"><why>The point is valid.</why></strategy>`).join('');
   if (has('<edit p=')) return ps.slice(0, 3).map((x, i) => `<edit p="${x.n}" cat="grammar"><old>${x.s}</old><new>${i === 1 ? x.s.replace(/\.$/, ', by 37.5 percent~\\cite{Nobody2099}.') : x.s.replace(/^(\w+)/, 'Indeed, $1')}</new><why>Test reason ${i}</why></edit>`).join('\n');
   if (has('<r><new>')) return '<r><new>A shorter passage.</new><why>Cut filler.</why></r>'; if (has('<check verdict')) return `<check verdict="partly"><quote>${p.s}</quote><why>Only part was done.</why><todo>State the limitations.</todo></check>`;
@@ -21,6 +50,6 @@ function reply(sys, user) {
 }
 window.fetch = async (url, opt) => {
   if (!String(url).includes('/chat/completions')) return real(url, opt); const b = JSON.parse(opt.body); const sys = b.messages[0].content; const user = b.messages.slice(1).map((m) => m.content).join('\n'); const text = reply(sys, user); calls.push({ sys, user, text }); const enc = new TextEncoder();
-  return new Response(new ReadableStream({ async start(c) { for (let i = 0; i < text.length; i += 60) { c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: text.slice(i, i + 60) } }] })}\n\n`)); } c.enqueue(enc.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')); c.close(); } }), { headers: { 'content-type': 'text/event-stream' } });
+  return new Response(new ReadableStream({ async start(c) { for (let i = 0; i < text.length; i += 60) { if (window.__mockDelay) await new Promise((r) => setTimeout(r, window.__mockDelay)); c.enqueue(enc.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: text.slice(i, i + 60) } }] })}\n\n`)); } c.enqueue(enc.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')); c.close(); } }), { headers: { 'content-type': 'text/event-stream' } });
 };
 localStorage.setItem('pw.ai', JSON.stringify({ provider: 'local', base: 'http://localhost:1/v1', model: 'mock', remember: true }));

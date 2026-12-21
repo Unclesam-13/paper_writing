@@ -7,6 +7,7 @@ import { queue, editList, pending, quote, accept, locate } from '../edits.js';
 import { hunks, renderDiff, editSteps } from '../diff.js';
 import { numbered, brief, EDIT_FORMAT, goalHint, styleHint, paperLang } from '../context.js';
 import { head, btn, row, tag, task, seg, area, field, empty, refresh, goBtn } from '../ui.js';
+import { current } from '../jobs.js';
 
 const STRAT = () => ({ accept: t('接受，照改', 'Accept'), defend: t('不改，说明理由', 'Defend'), clarify: t('解释清楚', 'Clarify'), experiment: t('补实验或数据', 'New experiment') });
 const STATUS = () => ({ todo: t('待处理', 'To do'), done: t('已改', 'Changed'), reply: t('只回复', 'Reply only'), wont: t('不改', 'No change') });
@@ -22,10 +23,10 @@ function contextParas(c, max = 15000) {
 // ---------- 意见 ----------
 let filter = 'todo';
 async function comments(el) {
-  const p = S.p; const tk = task(); const list = h('div.cards'); const road = h('div');
+  const p = S.p; const tk = task('revise/comments'); const list = h('div.cards'); const road = h('div');
   const draw = () => { const xs = p.comments.filter((c) => filter === 'all' || (filter === 'todo' ? c.status === 'todo' : c.status !== 'todo')); fill(list, xs.length ? xs.map(card) : empty(p.comments.length ? t('这一类没有意见', 'No comments here') : t('还没有意见。稿子里的批注会自动读进来，也可以粘贴审稿意见。', 'No comments yet. Notes inside the manuscript are read automatically, and you can paste review letters.'))); };
   const card = (c) => {
-    const s = secOf(c); const n = p.edits.filter((e) => e.srcId === c.id); const st = task(); const my = h('div'); const redraw = () => { saved(); el.isConnected && box.replaceWith(card(c)); };
+    const s = secOf(c); const n = p.edits.filter((e) => e.srcId === c.id); const st = task('revise/c/' + c.id); const my = h('div'); const redraw = () => { saved(); el.isConnected && box.replaceWith(card(c)); };
     const strat = h('select', { 'aria-label': t('处理策略', 'Strategy'), value: c.strategy, onchange: (e) => { c.strategy = e.target.value; saved(); } }, h('option', { value: '' }, c.suggest ? t(`选策略（建议：${STRAT()[c.suggest] || ''}）`, `Choose (suggested: ${STRAT()[c.suggest] || ''})`) : t('选择处理策略', 'Choose a strategy')), Object.entries(STRAT()).map(([k, v]) => h('option', { value: k }, v)));
     const stat = h('select', { 'aria-label': t('状态', 'Status'), value: c.status, onchange: (e) => { c.status = e.target.value; saved(); draw(); } }, Object.entries(STATUS()).map(([k, v]) => h('option', { value: k }, v)));
     const box = h('article.card', { class: c.status === 'todo' ? '' : 'off' }, h('header', h('strong', `#${c.no}`), c.who && tag(c.who, 'info'), s ? h('span', secName(s)) : h('span', t('未定位', 'No location')), h('span.grow'), stat),
@@ -56,7 +57,7 @@ then for every comment:
   drawRoad(); draw();
 }
 async function propose(cs, tk, box) {
-  const before = S.p.edits.length;
+  const before = S.p.edits.length; const from = current();
   await tk.run(t('AI 正在想改法…', 'The AI is drafting edits…'), async ({ signal, say }) => {
     let n = 0; await pool(cs, 3, async (c) => {
       const ps = contextParas(c); if (!ps.length) { if (cs.length === 1) throw new Error(t('这条意见还没对应到章节，先点“补充”选一节', 'This comment has no section yet. Choose one under Notes.')); return; }
@@ -65,7 +66,7 @@ async function propose(cs, tk, box) {
       queue(items.map((x) => ({ ...x, task: t('按意见修改', 'Edit from comment'), srcId: c.id, cat: `#${c.no}`, extra: c.text + (c.plan || '') }))); say(t(`已处理 ${++n} / ${cs.length} 条意见`, `${n} of ${cs.length} comments done`));
     });
   });
-  const got = S.p.edits.slice(before); if (box) fill(box, got.length ? editList(got) : null); else if (got.length) { toast(t(`给出了 ${got.length} 处改法`, `${got.length} edits proposed`), 'good'); location.hash = '#/revise/edits'; }
+  const got = S.p.edits.slice(before); if (box) fill(box, got.length ? editList(got) : null); else if (got.length && current() === from) { toast(t(`给出了 ${got.length} 处改法`, `${got.length} edits proposed`), 'good'); location.hash = '#/revise/edits'; }
   if (!got.length && !tk.el.querySelector('.bad')) fill(tk.el, h('p.note', t('AI 认为这里不用改正文', 'The AI found nothing to change in the text')));
 }
 function note(c, after) {
@@ -138,7 +139,7 @@ function exportSteps(a, b, name) { const r = stepsMarkdown(a, b, name); if (!r.o
 // ---------- 核实“说改了” ----------
 const VER = () => ({ yes: [t('真的改了', 'Done'), 'good'], partly: [t('只改了一部分', 'Partly'), 'warn'], no: [t('没看到改动', 'Not found'), 'bad'] });
 async function verify(el) {
-  const p = S.p; const tk = task(); const out = h('div.cards'); const opts = [['orig', t('打开时的原稿', 'The manuscript as opened')], ...texFiles().filter((f) => f.path !== p.main).map((f) => [f.path, f.path])]; p.base ||= 'orig';
+  const p = S.p; const tk = task('revise/verify'); const out = h('div.cards'); const opts = [['orig', t('打开时的原稿', 'The manuscript as opened')], ...texFiles().filter((f) => f.path !== p.main).map((f) => [f.path, f.path])]; p.base ||= 'orig';
   const claimed = () => p.comments.filter((c) => c.status === 'done'); const oldDoc = () => (p.base === 'orig' ? build('orig').raw : file(p.base)?.text || '');
   const draw = () => fill(out, claimed().length ? claimed().map((c) => { const v = c.verify; return h('article.card', h('header', h('strong', `#${c.no}`), c.who && tag(c.who, 'info'), v && tag(VER()[v.verdict]?.[0] || '?', VER()[v.verdict]?.[1]), h('span.grow'), v && h('small', v.at)), h('p', c.text), v?.why && h('p.why', v.why), v?.quote && quote(v.quote), v?.todo && h('p', h('strong', t('还差：', 'Still missing: ')), v.todo), v && v.verdict !== 'yes' && row(btn(t('重新打开这条意见', 'Reopen this comment'), () => { c.status = 'todo'; if (v.todo) c.plan = [c.plan, v.todo].filter(Boolean).join('\n'); saved(); draw(); }))); }) : empty(t('还没有标成“已改”的意见。', 'No comments are marked as changed yet.'), goBtn(t('去意见', 'Open comments'), 'revise/comments')));
   const run = () => tk.run(t('正在对照新旧稿…', 'Comparing versions…'), async ({ signal, say }) => {
@@ -158,7 +159,7 @@ export function letterIssues(c, edits) {
   const says = /\b(we have|has been|have been|we) (?:now )?(revised|added|rewritten|changed|included|corrected|updated|clarified)|已(?:经)?(?:修改|补充|添加|改写|更正)/i.test(r); if (says && !edits.length && c.verify?.verdict !== 'yes') out.push(t('说已经改了，但没有对应的修改记录', 'Claims a change, but no matching edit is on record')); if (/\[TO ADD:|【待补/.test(r)) out.push(t('还有“待补”没填', 'Still has placeholders to fill')); if (c.status === 'todo') out.push(t('意见还是“待处理”', 'The comment is still open')); return out;
 }
 async function letter(el) {
-  const p = S.p; const tk = task(); const out = h('div.cards'); p.letter ||= { lang: paperLang() === 'Chinese' ? 'zh' : 'en' }; const linked = (c) => p.edits.filter((e) => e.srcId === c.id && e.state === 'accepted');
+  const p = S.p; const tk = task('revise/letter'); const out = h('div.cards'); p.letter ||= { lang: paperLang() === 'Chinese' ? 'zh' : 'en' }; const linked = (c) => p.edits.filter((e) => e.srcId === c.id && e.state === 'accepted');
   const draw = () => fill(out, p.comments.length ? p.comments.map((c) => { const is = letterIssues(c, linked(c)); const a = ANS()[c.answer?.verdict]; return h('article.card', h('header', h('strong', `#${c.no}`), c.who && tag(c.who, 'info'), c.strategy && tag(STRAT()[c.strategy]), a && tag(a[0], a[1])), h('p', c.text), area(c.reply, (v) => { c.reply = v; c.answer = null; touch(); }, { rows: Math.min(10, Math.max(3, Math.ceil((c.reply || '').length / 90))), 'aria-label': t('回复', 'Reply'), placeholder: t('写回复，或让 AI 起草', 'Write a reply, or let the AI draft one') }), c.answer?.why && c.answer.verdict !== 'answered' && h('p.why', c.answer.why), is.length ? h('ul.flags', is.map((x) => h('li', x))) : null); }) : empty(t('还没有意见', 'No comments yet'), goBtn(t('去意见', 'Open comments'), 'revise/comments')));
   const draft = () => tk.run(t('正在起草回复…', 'Drafting replies…'), async ({ signal, say }) => {
     const cs = p.comments.filter((c) => !(c.reply || '').trim()); if (!cs.length) throw new Error(t('每条都有回复了', 'Every comment already has a reply')); let n = 0;

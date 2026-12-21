@@ -47,7 +47,7 @@ export function guard(oldT, newT, extra = '') {
 export function queue(list) {
   const d = doc(); const added = [];
   for (const x of list) {
-    const o = (x.old ?? '').trim(); const n = (x.new ?? '').trim(); if (!o || o === n) continue;
+    const o = (x.old ?? '').trim(); const n = x.raw ? (x.new ?? '').replace(/^\s+/, '') : (x.new ?? '').trim(); if (!o || o === n) continue;
     const pa = x.p ? d.paras.find((y) => y.n === Number(String(x.p).replace(/\D/g, ''))) : null; let at = x.at ?? pa?.from ?? -1;
     if (pa) { const hit = locate(d.raw.slice(pa.from, pa.to), o); if (hit) at = pa.from + hit.from; }
     if (at < 0 || !locate(d.raw.slice(at, at + o.length * 2 + 50), o)) { const hit = locate(d.raw, o, Math.max(0, at)); if (hit) at = hit.from; else at = -1; }

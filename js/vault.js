@@ -34,3 +34,22 @@ export async function contents(p) {
   r.drafts.sort((a, b) => b.time - a.time); return r;
 }
 export async function folderOf(p, path) { const parts = path.split('/').slice(1, -1); return sub(p.dir, ...parts); }
+
+/** 项目里的灵感、实验、数据、会议笔记和项目主页，起草时当素材 */
+export async function materials(p) {
+  const out = []; const KIND = { idea: 'idea', experiment: 'exp', data: 'data', meeting: 'meeting', draft: 'draft' };
+  const main = await read(p.dir, p.name + '.md'); if (main) { const { data, body } = frontmatter(main); out.push({ name: p.name + '.md', kind: 'project', title: p.name, text: [data.description && `description: ${data.description}`, data.next && `next: ${data.next}`, body].filter(Boolean).join('\n\n') }); }
+  for (const f of await walkDir(p.dir, p.name)) {
+    if (extName(f.path) !== 'md' || f.path === `${p.name}/${p.name}.md`) continue; const s = await (await f.handle.getFile()).text(); const { data, body } = frontmatter(s); const kind = KIND[data.type];
+    if (kind && body.trim().length > 20) out.push({ name: f.path.slice(p.name.length + 1), kind, title: (body.match(/^#\s+(.+)$/m) || [])[1] || baseName(f.path).replace(/\.md$/, ''), text: body, date: data.date || '' });
+  }
+  return out;
+}
+/** 写进工作台：只新建，或更新自己以前写的那份（文件里带 generator: paper-writing），从不改用户自己的笔记 */
+export async function writeNote(root, p, folder, name, text) {
+  try { if ((await root.requestPermission({ mode: 'readwrite' })) !== 'granted') return null; } catch { return null; }
+  let d = p.dir; for (const x of folder.split('/').filter(Boolean)) d = await d.getDirectoryHandle(x, { create: true });
+  const stem = name.replace(/\.md$/, ''); let file = `${stem}.md`;
+  for (let i = 2; ; i++) { const old = await read(d, file); const fm = old && old.replace(/^\ufeff/, '').match(/^---\r?\n([\s\S]*?)\r?\n---/); if (old === null || (fm && /^generator:\s*paper-writing\s*$/m.test(fm[1]))) break; file = `${stem} (${i}).md`; }
+  const fh = await d.getFileHandle(file, { create: true }); const w = await fh.createWritable(); await w.write(text); await w.close(); return `${folder}/${file}`;
+}

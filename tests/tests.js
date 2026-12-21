@@ -78,8 +78,75 @@ await test('披露声明如实写数量', () => { yes(disclosure({ log: [], edit
 await test('pptx 各部分都是合法 XML', async () => { const b = makePptx([{ title: 'A & <B>', bullets: ['x'], notes: 'n' }, { title: '二', bullets: ['0.8° & "q"'], notes: 'a\nb' }]); const s = new TextDecoder().decode(await b.arrayBuffer()); const xs = s.match(/<\?xml[\s\S]*?(?=PK\x03\x04|PK\x01\x02)/g); yes(xs.length > 15); for (const x of xs) yes(!new DOMParser().parseFromString(x, 'application/xml').querySelector('parsererror'), x.slice(0, 200)); });
 await ST.removeProject(ST.S.p.id); if (keep) localStorage.setItem('pw.last', keep);
 
+// ---------- 起草：模板、Markdown、Word、数据表、文献导入、后台任务 ----------
+import * as MD from '../js/mdtex.js';
+import { makePaper, TEMPLATES } from '../js/templates.js';
+import * as RD from '../js/readers.js';
+import { makeDocx, mathText } from '../js/docx.js';
+import { task as jobTask, running } from '../js/jobs.js';
+import { W, insertInto, pointLines } from '../js/views/write/common.js';
+import { symbolsOf, abbrevsOf, zhChecks } from '../js/views/write/norms.js';
+import { parseRefs, planRefs } from '../js/views/write/read.js';
+import { vaultNote } from '../js/views/write/progress.js';
+import { snapshot, restore } from '../js/track.js';
+const PT = (s, m = 'm.tex', o) => L.parse(L.flatten(new Map([[m, s]]), m), o);
+await test('Markdown 行内：引用、强调、公式、转义', () => { eq(MD.inlineTex('The **gain** is $a_1$ and 50% [@k1; @k2], see @fig:x and `x_y`.'), 'The \\textbf{gain} is $a_1$ and 50\\% \\cite{k1,k2}, see \\ref{fig:x} and \\texttt{x\\_y}.'); eq(MD.inlineTex('Keep \\cite{a} and *it*'), 'Keep \\cite{a} and \\emph{it}'); });
+await test('Markdown 整篇转 LaTeX：标题、摘要、章节、要点注释、列表、表、图、公式', () => {
+  const tex = MD.mdToTex('# A Title\n\n## Abstract\n\nShort abstract here.\n\n## Introduction {#sec:intro}\n\n<!-- · point one -->\nText with $x$.\n\n- one\n- two\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nTable: Results {#tab:r}\n\n![A cap](fig.png){#fig:a}\n\n$$\ny = x\n$$ {#eq:y}\n', { tplId: 'article' });
+  for (const k of ['\\title{A Title}', '\\begin{abstract}\nShort abstract here.\n\\end{abstract}', '\\section{Introduction}\\label{sec:intro}', '% · point one', '\\item one', '1 & 2 \\\\', '\\caption{Results}', '\\label{tab:r}', '\\includegraphics[width=\\linewidth]{fig.png}', '\\label{fig:a}', '\\begin{equation}\ny = x\n\\label{eq:y}\n\\end{equation}']) yes(tex.includes(k), k + '\n---\n' + tex);
+  const d = PT(tex); eq(d.sections.map((s) => s.title), ['Abstract', 'Introduction']); eq(L.findComments(tex).length, 0); yes(tex.indexOf('\\section{Introduction}') < tex.indexOf('\\bibliographystyle'));
+});
+await test('新论文骨架：每个模板都能解析出章节，要点注释不会被当成批注', () => {
+  for (const tp of TEMPLATES()) for (const md of [false, true]) { const [f] = makePaper({ tplId: tp.id, title: 'T & U', authors: ['Ann Lee', 'Bo Li'], secs: [{ title: 'Introduction', level: 1, points: ['why it matters'] }, { title: 'Method', level: 1, points: [] }, { title: 'Setup', level: 2, points: ['data'] }], md, keywords: 'a, b' });
+    const d = PT(f.text, f.path, { markdown: md }); const xs = d.sections.filter((s) => !s.abstract && !/摘要|abstract/i.test(s.title)).map((s) => s.title); yes(JSON.stringify(xs) === '["Introduction","Method","Setup"]', `${tp.id} ${md}: ${JSON.stringify(xs)}`); eq(L.findComments(f.text).length, 0); if (!md) yes(f.text.includes('\\bibliography{references}') && f.text.includes('T \\& U'), tp.id); }
+});
+await test('Markdown 稿件：摘要、[@key] 引用、图、注释都能读出', () => { const d = PT('# T\n\n## 摘要\n\n这是一段足够长的中文摘要内容用于测试。\n\n## Method\n\n<!-- · a point that is long enough to count -->\nWe follow [@roy1989; @li2021] closely here.\n\n![Cap](f.png){#fig:a}\n', 'p.md', { markdown: true }); eq(d.title, 'T'); eq(d.sections.map((s) => [s.title, !!s.abstract]), [['摘要', true], ['Method', false]]); eq(d.paras.length, 2); eq(d.cites[0].keys, ['roy1989', 'li2021']); eq(d.floats[0].label, 'fig:a'); });
+await test('CSV：引号、分号、加粗最好值；结果描述里对不上的数字会被找出来', () => {
+  const rows = RD.parseCsv('Method;RMSE;Time\n"Ours, v2";0.82;1.3\nMUSIC;1.91;4.0\n'); eq(rows, [['Method', 'RMSE', 'Time'], ['Ours, v2', '0.82', '1.3'], ['MUSIC', '1.91', '4.0']]);
+  const tex = RD.csvTable(rows, { caption: 'R', label: 'tab:r', digits: 2, best: 'min' }); yes(tex.includes('Ours, v2 & \\textbf{0.82} & \\textbf{1.30} \\\\') && tex.includes('MUSIC & 1.91 & 4.00'), tex);
+  eq(RD.strayNumbers('Ours reaches 0.82 vs 1.91, a gain of 1.09 (57%), in 37.5 ms.', RD.tableNumbers(rows)), ['37.5']);
+});
+await test('RIS 和 CSL JSON；导入时去重、给冲突的 key 改名', () => {
+  const ris = 'TY  - JOUR\nAU  - Roy, Richard\nAU  - Kailath, T.\nTI  - ESPRIT estimation\nPY  - 1989///\nJO  - IEEE Trans\nVL  - 37\nSP  - 984\nEP  - 995\nDO  - 10.1109/29.32276\nER  - \n';
+  const x = RD.parseRis(ris)[0]; eq([x.title, x.year, x.pages, x.doi, x.authors[0].family], ['ESPRIT estimation', '1989', '984-995', '10.1109/29.32276', 'Roy']);
+  const csl = JSON.stringify([{ type: 'paper-conference', title: 'Deep DOA', author: [{ family: 'Li', given: 'X' }], issued: { 'date-parts': [[2021]] }, 'citation-key': 'li2021' }]); const c = RD.parseCsl(csl)[0]; eq([c.type, c.year, c.key], ['proceedings-article', '2021', 'li2021']);
+  const r = planRefs([...parseRefs('a.ris', ris), ...parseRefs('b.json', csl), ...parseRefs('c.bib', '@article{li2021, title={Deep DOA}}')], [{ key: 'li2021', title: 'Something else', doi: '' }, { key: 'old', title: 'ESPRIT estimation', doi: '' }]);
+  eq(r.dup, 2); eq(r.out.length, 1); yes(r.out[0].key !== 'li2021' && r.out[0].text.startsWith(`@inproceedings{${r.out[0].key},`), JSON.stringify(r.out));
+});
+await test('公式转成可读文字；zip 能解开；Word 各部分是合法 XML，编号、引用、参考文献都在', async () => {
+  eq(mathText('\\hat{\\theta}_k = \\frac{1}{K}\\sum x_k^2 \\leq \\alpha'), 'θₖ = 1/K∑ xₖ² ≤ α'); eq(new TextDecoder().decode((await RD.unzip(makeZip([{ name: 'a/b.txt', data: 'hello' }]))).get('a/b.txt')), 'hello');
+  const d = PT('\\documentclass{article}\\title{My Paper}\\begin{document}\\begin{abstract}An abstract with \\textbf{bold}.\\end{abstract}\n\\section{Intro}\\label{sec:i}\nWe cite~\\cite{a,b} and see Fig.~\\ref{fig:x}, Table~\\ref{tab:t} and \\eqref{eq:e}. Unit \\SI{3}{\\decibel}.\n\\begin{equation}\\theta = \\frac{1}{2}\\label{eq:e}\\end{equation}\n\\begin{itemize}\\item one \\item two\\end{itemize}\n\\begin{figure}\\includegraphics{x.png}\\caption{A fig}\\label{fig:x}\\end{figure}\n\\begin{table}\\caption{A tab}\\label{tab:t}\\begin{tabular}{ll}\\toprule A & B \\\\ \\midrule 1 & 2 \\\\ \\bottomrule\\end{tabular}\\end{table}\n\\end{document}');
+  const blob = await makeDocx({ d, bibs: [{ key: 'a', authors: [{ family: 'Roy', given: 'R.' }], title: 'ESPRIT', venue: 'IEEE T', year: '1989' }], image: async () => null, authors: 'Ann' });
+  const parts = await RD.unzip(blob); yes(parts.has('word/document.xml') && parts.has('[Content_Types].xml')); for (const [n, u] of parts) if (/\.(xml|rels)$/.test(n)) yes(!new DOMParser().parseFromString(new TextDecoder().decode(u), 'application/xml').querySelector('parsererror'), n);
+  const txt = await RD.docxText(blob); for (const k of ['# My Paper', 'Abstract', '1 Intro', '[1, 2]', 'Fig.\u00a01', 'Table\u00a01', '(1)', '3 dB', 'θ = 1/2', '• one', 'A tab', 'A | B', 'References', 'R. Roy, “ESPRIT,” IEEE T, 1989.', 'b (not in the .bib)']) yes(txt.includes(k), k + '\n---\n' + txt);
+});
+await test('后台任务：页面换掉以后照样跑完，回来能看到进度和错误', async () => {
+  let go; const gate = new Promise((r) => { go = r; }); const t1 = jobTask('t/x'); document.body.append(t1.el); const p = t1.run('Testing…', async ({ say }) => { say('halfway'); await gate; return 42; });
+  t1.el.remove(); const t2 = jobTask('t/x'); document.body.append(t2.el); yes(t2.el.textContent.includes('halfway'), t2.el.textContent); eq(running().length, 1); eq(await t2.run('again', async () => 1), undefined);
+  go(); eq(await p, 42); eq(running().length, 0); eq(t2.el.textContent, ''); t2.el.remove();
+  const t3 = jobTask('t/y'); document.body.append(t3.el); eq(await t3.run('x', async () => { throw new Error('boom'); }), undefined); yes(t3.el.textContent.includes('boom'), t3.el.textContent); t3.el.remove();
+});
+await test('符号、缩写、中文规范的本地检查', () => {
+  const d = PT('\\documentclass{article}\\begin{document}\\section{A}\nLet $\\theta_k$ denote the angle and $\\mathbf{x}$ the signal. Then $y = \\theta_k + z$ holds.\nWe use direction of arrival (DOA) estimation; the MUSIC method and DOA again.\n\n\\section{B}\n本文的采样率为10Hz,误差很小。。我们用了这些方法得到结论。\n\\end{document}');
+  const s = symbolsOf(d); eq(s.map((x) => [x.sym, x.n, x.def]), [['\\theta_k', 2, true], ['\\mathbf{x}', 1, true], ['y', 1, false], ['z', 1, false]]);
+  const a = abbrevsOf(d); eq(a.map((x) => [x.abbr, x.n, x.def?.full || '']), [['DOA', 2, 'direction of arrival'], ['MUSIC', 1, '']]);
+  eq(zhChecks(d).map((x) => x.hits.length), [1, 1, 1]);
+});
+await test('起草：段落插在对应要点下面并保持顺序；没有要点时插在本节末尾、参考文献之前', async () => {
+  await ST.createProject('draft-test', [{ path: 'main.tex', text: '\\documentclass{article}\n\\begin{document}\n\\section{Method}\n% · first point\n% · second point\n\\section{Results}\nOld text of the results is here.\n\\bibliography{r}\n\\end{document}\n' }]);
+  const m = ST.doc().sections[0]; eq(pointLines(m).map((x) => x.text), ['first point', 'second point']);
+  const [a] = insertInto(m, 'Para one.', { after: '% · first point' }); const [b] = insertInto(ST.doc().sections[0], 'Para two.', { after: '% · second point' }); E.accept(b); E.accept(a);
+  const [c] = insertInto(ST.doc().sections[1], 'New results para.'); E.accept(c);
+  eq(ST.file('main.tex').text, '\\documentclass{article}\n\\begin{document}\n\\section{Method}\n% · first point\nPara one.\n\n% · second point\nPara two.\n\n\\section{Results}\nOld text of the results is here.\n\nNew results para.\n\\bibliography{r}\n\\end{document}\n');
+  W().vault = '测向'; W().sec.method = { status: 'draft', owner: 'Ann', due: '2027-01-05' }; const note = vaultNote(W()); for (const k of ['type: draft', 'project: "[[测向]]"', 'status: 大纲', 'generator: paper-writing', '- [ ] 修改：「1 Method」（Ann） 📅 2027-01-05', '- [ ] 写完初稿：「2 Results」']) yes(note.includes(k), k + '\n' + note);
+  await new Promise((r) => setTimeout(r, 80)); const n0 = W().snaps.length; const s1 = await snapshot('a'); const keepText = ST.file('main.tex').text; ST.setText('main.tex', keepText + '% x\n'); await restore(s1); eq(ST.file('main.tex').text, keepText); eq(W().snaps.length, n0 + 2);
+  await ST.removeProject(ST.S.p.id);
+});
+if (keep) localStorage.setItem('pw.last', keep);
+
 // ---------- 文件夹读写：用浏览器的私有文件系统代替真实文件夹 ----------
-import { projects, contents, frontmatter } from '../js/vault.js';
+import { projects, contents, frontmatter, writeNote } from '../js/vault.js';
+import * as DB from '../js/db.js';
 import { today } from '../js/core.js';
 const opfs = await navigator.storage.getDirectory(); try { await opfs.removeEntry('pwtest', { recursive: true }); } catch { /* 没有就算了 */ }
 const base = await opfs.getDirectoryHandle('pwtest', { create: true }); if (!FileSystemHandle.prototype.requestPermission) FileSystemHandle.prototype.requestPermission = async () => 'granted'; if (!FileSystemHandle.prototype.queryPermission) FileSystemHandle.prototype.queryPermission = async () => 'granted';
@@ -95,6 +162,16 @@ await ST.removeProject(ST.S.p.id);
 await test('读科研工作台的库：项目、稿件、文献笔记、PDF', async () => {
   await put('vault/科研/项目/测向/测向.md', '---\ntype: project\nkind: 论文\nstage: 论文写作\nstatus: 进行中\nnext: "改引言"\n---\n# 测向'); await put('vault/科研/项目/测向/写作/v1/main.tex', MAIN); await put('vault/科研/项目/测向/写作/v1/two.tex', 'no class here'); await put('vault/科研/项目/测向/文献/A 2020.md', '---\ntype: literature\ndoi: 10.1109/29.32276\ncitekey: roy1989\ntags:\n  - a\n  - b\n---\n# ESPRIT paper\n\n正文'); await put('vault/科研/项目/测向/文献/A 2020.pdf', 'x'); await put('vault/科研/项目/测向/图片/f.pdf', 'x');
   const ps = await projects(await base.getDirectoryHandle('vault')); eq(ps.map((p) => [p.name, p.stage, p.next]), [['测向', '论文写作', '改引言']]); const c = await contents(ps[0]); eq(c.drafts.map((x) => x.path), ['测向/写作/v1/main.tex']); eq(c.notes.map((x) => [x.title, x.citekey, x.text]), [['ESPRIT paper', 'roy1989', '# ESPRIT paper\n\n正文']]); eq(c.pdfs.map((x) => x.name), ['A 2020.pdf']); eq(frontmatter('---\ntags:\n  - a\n  - b\n---\nx').data.tags, ['a', 'b']);
+});
+await test('新建的稿件：磁盘上的文件没被别处改过就直接覆盖，改过就另存一份', async () => {
+  const p = await ST.createProject('Owned', [{ path: 'main.tex', text: 'A' }, { path: 'references.bib', text: '' }]); const dir = await base.getDirectoryHandle('owned', { create: true }); await DB.put('kv', 'dir:' + p.id, dir); p.hasDir = true;
+  await ST.saveCopy(); eq(await cat(dir, 'main.tex'), 'A'); ST.setText('main.tex', 'B'); await ST.saveCopy(); eq(await cat(dir, 'main.tex'), 'B');
+  await put('owned/main.tex', 'EXTERNAL'); ST.setText('main.tex', 'C'); await ST.saveCopy(); eq(await cat(dir, 'main.tex'), 'EXTERNAL'); eq(await cat(dir, `main_改_${today()}.tex`), 'C'); await ST.removeProject(p.id);
+});
+await test('写回科研工作台：新建笔记；更新自己写的那份；不覆盖用户的同名笔记', async () => {
+  const root = await base.getDirectoryHandle('vault'); const [p] = await projects(root); const v1 = '---\ngenerator: paper-writing\n---\nv1';
+  const a = await writeNote(root, p, '写作', 'X 写作进度', v1); eq(a, '写作/X 写作进度.md'); eq(await writeNote(root, p, '写作', 'X 写作进度', v1.replace('v1', 'v2')), a); const wd = await p.dir.getDirectoryHandle('写作'); eq(await cat(wd, 'X 写作进度.md'), v1.replace('v1', 'v2'));
+  await put('vault/科研/项目/测向/写作/Y 写作进度.md', '# mine'); eq(await writeNote(root, p, '写作', 'Y 写作进度', 'new'), '写作/Y 写作进度 (2).md'); eq(await cat(wd, 'Y 写作进度.md'), '# mine');
 });
 await opfs.removeEntry('pwtest', { recursive: true }); if (keep) localStorage.setItem('pw.last', keep);
 

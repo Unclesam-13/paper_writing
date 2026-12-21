@@ -27,9 +27,9 @@ async function recent(el) {
 async function overview(el) {
   if (!S.p) {
     el.classList.add('landing');
-    add(el, h('h1', t('AI 提修改，你来定稿', 'AI proposes. You decide.')), h('p.lead', t('打开 LaTeX 稿件，把导师意见、AI 改法、参考文献核对和投稿前检查放在一处。每处改动都要你点“接受”才会写进去，原稿始终不动。', 'Open a LaTeX manuscript and handle comments, AI edits, reference checks and pre-submission checks in one place. No change goes in until you accept it, and your original files are never touched.')),
+    add(el, h('h1', t('AI 提修改，你来定稿', 'AI proposes. You decide.')), h('p.lead', t('从构思、大纲、读文献一路写到初稿；或者打开已有的 LaTeX 稿件，把导师意见、AI 改法、参考文献核对和投稿前检查放在一处。每处改动都要你点“接受”才会写进去，原稿始终不动。', 'Go from idea, outline and reading to a first draft, or open an existing LaTeX manuscript and handle comments, AI edits, reference checks and pre-submission checks in one place. No change goes in until you accept it, and your original files are never touched.')),
       h('p.proof', { 'aria-hidden': 'true' }, 'The proposed method ', h('del', 'clearly outperforms all existing methods'), ' ', h('ins', 'outperforms the three baselines in Table 2'), ', and the gap narrows as more training data become available.'),
-      row(btn(t('打开稿件文件夹', 'Open a manuscript folder'), openFolder, 'main big'), btn(t('只选几个文件', 'Pick files'), openSingle), btn(t('看示例稿件', 'Try the sample'), openDemo), goBtn(t('从科研工作台导入', 'Import from Obsidian vault'), 'home/vault')),
+      row(btn(t('打开稿件文件夹', 'Open a manuscript folder'), openFolder, 'main big'), goBtn(t('从头写一篇', 'Start a new paper'), 'write/new', 'big'), btn(t('只选几个文件', 'Pick files'), openSingle), btn(t('看示例稿件', 'Try the sample'), openDemo), goBtn(t('从科研工作台导入', 'Import from Obsidian vault'), 'home/vault')),
       !canPickFolder() && h('p.note', t('这个浏览器不能直接读写文件夹，保存时会改成下载压缩包。用 Edge 或 Chrome 体验最完整。', 'This browser cannot read and write folders directly, so saving downloads a ZIP instead. Edge or Chrome works best.')), !aiReady() && h('p.note', t('AI 功能要先在“设置”里填接口和密钥。不填也能用对比、规则检查、文献核对这些功能。', 'AI tools need an address and key in Settings. Comparison, rule checks and reference checks work without AI.')));
     await recent(el); return;
   }
@@ -60,7 +60,7 @@ async function reload() {
 async function vault(el) {
   add(el, head(t('从科研工作台导入', 'Import from an Obsidian vault'), t('选择 Obsidian 库文件夹，会列出“科研/项目”下的项目。这里只读取，不改库里的任何文件。', 'Choose the vault folder to list the projects under 科研/项目. This only reads; nothing in the vault is changed.')));
   if (!canPickFolder()) { add(el, empty(t('这个浏览器不支持读取文件夹，请换 Edge 或 Chrome。', 'This browser cannot read folders. Use Edge or Chrome.'))); return; }
-  const box = h('div.cards'); const tk = task(); let root = await savedVault();
+  const box = h('div.cards'); const tk = task('home/vault'); let root = await savedVault();
   const list = () => tk.run(t('正在读取项目…', 'Reading projects…'), async () => {
     if (!(await allow(root))) throw new Error(t('没有得到读取文件夹的许可', 'Folder access was not granted')); const ps = await projects(root);
     fill(box, ps.length ? ps.map((p) => card(p)) : h('p.empty', t('没找到项目。请选库的根文件夹，或里面的“项目”文件夹。', 'No projects found. Choose the vault root or its 项目 folder.')));

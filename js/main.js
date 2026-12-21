@@ -6,7 +6,10 @@ import { S, openProject, openFolder, saveCopy, exportZip, changed, flush } from 
 import { mountSheet, sheetHidden } from './sheet.js';
 import { pending } from './edits.js';
 import { aiReady } from './ai.js';
+import { running, jobList } from './jobs.js';
+import './track.js';
 import home from './views/home.js';
+import write from './views/write.js';
 import revise from './views/revise.js';
 import argue from './views/argue.js';
 import refs from './views/refs.js';
@@ -16,8 +19,8 @@ import submit from './views/submit.js';
 import chat from './views/chat.js';
 import settings from './views/settings.js';
 
-const VIEWS = [home, revise, argue, refs, review, language, submit, chat, settings];
-const FREE = new Set(['home', 'settings']); // 没打开稿件也能看的页面
+const VIEWS = [home, write, revise, argue, refs, review, language, submit, chat, settings];
+const FREE = new Set(['home', 'settings', 'write']); // 没打开稿件也能看的页面
 
 const app = document.getElementById('app');
 const top = h('header.top'); const nav = h('nav.rail'); const tabs = h('div.tabs', { role: 'tablist' }); const pane = h('main.pane', { id: 'pane', tabindex: '-1' }); const sheet = h('section.sheet'); const grip = h('div.grip', { role: 'separator', 'aria-orientation': 'vertical', tabindex: '0' });
@@ -29,18 +32,18 @@ const left = () => (S.p ? { revise: S.p.comments.filter((c) => c.status === 'tod
 function drawTop() {
   const n = changed().length;
   fill(top, h('a.brand', { href: '#/home' }, h('span.caret', { 'aria-hidden': 'true' }), h('span.word', 'Paper Writing')),
-    S.p && h('span.name', { title: S.p.main }, S.p.name), h('span.grow'),
+    S.p && h('span.name', { title: S.p.main }, S.p.name), h('span.grow'), running().length ? h('button.jobs', { type: 'button', onclick: () => modal(t('正在运行的任务', 'Running tasks'), () => [jobList(), h('p.note', t('切换页面不会打断它们；关掉或刷新这个网页会。', 'Switching pages does not interrupt them; closing or reloading this page does.'))]) }, h('span.spin', { 'aria-hidden': 'true' }), t(`AI 运行中 ${running().length}`, `${running().length} running`)) : null,
     S.p && h('button.toggle-sheet', { type: 'button', onclick: () => document.body.classList.toggle('show-sheet') }, t('稿件', 'Manuscript')),
     S.p && h('button', { type: 'button', class: n ? 'main' : '', onclick: saveCopy }, t('存成新副本', 'Save a new copy')), S.p && h('button.hide-s', { type: 'button', onclick: exportZip }, t('导出压缩包', 'Export ZIP')),
     h('button.lang', { type: 'button', onclick: () => setLang(getLang() === 'zh' ? 'en' : 'zh'), 'aria-label': getLang() === 'zh' ? 'Switch to English' : '切换到中文' }, getLang() === 'zh' ? 'EN' : '中文'));
 }
-function drawNav() { const { view } = route(); const c = left(); fill(nav, VIEWS.map((v) => h('a', { href: '#/' + v.id, 'aria-current': v === view ? 'page' : null, class: (!S.p && !FREE.has(v.id) ? 'off ' : '') + (v.id === 'chat' ? 'gap' : '') }, h('span', v.name()), c[v.id] ? h('b', c[v.id]) : v.id === 'settings' && !aiReady() ? h('b.warn', '!') : null))); }
+function drawNav() { const { view } = route(); const c = left(); fill(nav, VIEWS.map((v) => h('a', { href: '#/' + v.id, 'aria-current': v === view ? 'page' : null, class: (!S.p && !FREE.has(v.id) ? 'off ' : '') + (v.id === 'chat' ? 'gap' : '') }, h('span', v.name()), running().some((j) => j.route.split('/')[0] === v.id) ? h('i.dot', { title: t('有任务在运行', 'A task is running') }) : null, c[v.id] ? h('b', c[v.id]) : v.id === 'settings' && !aiReady() ? h('b.warn', '!') : null))); }
 
 let seq = 0;
 async function render() {
   const my = ++seq; const { view, tab } = route(); prefs.set('tab.' + view.id, tab.id); document.body.dataset.view = view.id; document.body.classList.toggle('has-paper', !!S.p); document.title = `${view.name()} · Paper Writing`;
   drawTop(); drawNav();
-  const many = view.tabs.length > 1 && (S.p || view.id === 'settings' || view.id === 'home'); tabs.hidden = !many;
+  const many = view.tabs.length > 1 && (S.p || FREE.has(view.id)); tabs.hidden = !many;
   fill(tabs, view.tabs.map((x) => h('a', { href: `#/${view.id}/${x.id}`, role: 'tab', 'aria-selected': String(x === tab) }, x.name())));
   if (!S.p && !FREE.has(view.id)) { fill(pane, h('div.empty', h('p', t('先打开一份稿件，再用这里的功能。', 'Open a manuscript first, then use the tools here.')), h('div.row', h('button.main', { type: 'button', onclick: openFolder }, t('打开稿件文件夹', 'Open a manuscript folder')), h('a.btn', { href: '#/home' }, t('其他打开方式', 'Other ways to open'))))); return; }
   const el = h('div.view'); try { await tab.render(el); } catch (e) { console.error(e); fill(el, h('p.note.bad', t('这一页出错了：', 'This page hit an error: ') + e.message)); }
@@ -60,7 +63,9 @@ on('edits', () => { drawTop(); drawNav(); }); on('comments', drawNav); on('text'
 on('show-sheet', () => { if (sheetHidden()) document.body.classList.add('show-sheet'); });
 on('need-ai', () => modal(t('先接上 AI', 'Connect an AI first'), (close) => [h('p', t('这项功能要用 AI。填一次接口和密钥就行，密钥只存在你的浏览器里。', 'This tool uses AI. Add an address and key once. The key stays in your browser.')), h('div.row.end', h('button.main', { type: 'button', onclick: () => { close(); location.hash = '#/settings/ai'; } }, t('去设置', 'Open Settings')))]));
 on('ask-selection', (s) => { S.sel = s; document.body.classList.remove('show-sheet'); if (location.hash === '#/chat') render(); else location.hash = '#/chat'; });
-addEventListener('beforeunload', () => { flush(); });
+addEventListener('beforeunload', (e) => { flush(); if (running().length) { e.preventDefault(); e.returnValue = ''; } });
+on('jobs', () => { drawTop(); drawNav(); });
+on('suggest-cite', (s) => { S.citeSel = s; document.body.classList.remove('show-sheet'); if (location.hash === '#/write/draft') render(); else location.hash = '#/write/draft'; });
 addEventListener('dragover', (e) => e.preventDefault()); addEventListener('drop', (e) => { e.preventDefault(); emit('drop', e.dataTransfer); });
 
 // ---------- 启动 ----------
