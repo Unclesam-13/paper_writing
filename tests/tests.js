@@ -85,7 +85,8 @@ import * as RD from '../js/readers.js';
 import { makeDocx, mathText } from '../js/docx.js';
 import { task as jobTask, running } from '../js/jobs.js';
 import { W, insertInto, pointLines, paraKey, rewritePara, freshKey } from '../js/views/write/common.js';
-import { refsAt, parseAuthors, sameTitle } from '../js/views/write/split.js';
+import { refsAt, parseAuthors, sameTitle, pageChunks } from '../js/views/write/split.js';
+import { chat } from '../js/ai.js';
 import { symbolsOf, abbrevsOf, zhChecks } from '../js/views/write/norms.js';
 import { parseRefs, planRefs } from '../js/views/write/read.js';
 import { vaultNote } from '../js/views/write/progress.js';
@@ -159,6 +160,20 @@ await test('拆文章：按新要点改写一段，段中批注不丢；接受�
     eq(ST.file('main.tex').text, '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nArrays matter in radar~\\cite{a}, but they need many snapshots.\n% {\\color{red} Ann: shorten}\n\n\\section{Method}\nWe estimate angles with a small network trained on few labels.\n\\end{document}\n');
     const x = { src: key, point: 'new point', orig: 'old point', edit: e.id }; freshKey(x); eq([x.orig, x.edit], ['new point', undefined]); yes(!!E.findQuote(x.src));
   } finally { window.fetch = oldFetch; if (oldAi === null) localStorage.removeItem('pw.ai'); else localStorage.setItem('pw.ai', oldAi); await ST.removeProject(ST.S.p.id); }
+});
+await test('AI 回空：说清是思考用完了输出长度还是中途断了；断了先自动重试一次', async () => {
+  const oldFetch = window.fetch; const oldAi = localStorage.getItem('pw.ai'); localStorage.setItem('pw.ai', JSON.stringify({ provider: 'local', base: 'http://localhost:1/v1', model: 'mock' }));
+  const sse = (...xs) => new Response(xs.map((x) => `data: ${typeof x === 'string' ? x : JSON.stringify(x)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } }); let n = 0;
+  const err = async () => { try { await chat({ task: 'x', user: 'y', record: false }); return ''; } catch (e) { return e.message; } };
+  try {
+    window.fetch = async () => { n++; return sse({ choices: [{ delta: { reasoning_content: 'thinking…' } }] }, { choices: [{ delta: {}, finish_reason: 'length' }] }, '[DONE]'); };
+    const m1 = await err(); yes(/最长输出|Max output/.test(m1) && /思考|thinking/.test(m1), m1); eq(n, 1);
+    n = 0; window.fetch = async () => (++n === 1 ? sse({ choices: [{ delta: { reasoning_content: 'a' } }] }) : sse({ choices: [{ delta: { content: '<a>ok</a>' } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }));
+    eq(await chat({ task: 'x', user: 'y', record: false }), '<a>ok</a>'); eq(n, 2);
+    n = 0; window.fetch = async () => { n++; return sse({ choices: [{ delta: { content: '<think>never closed' } }] }); }; const m3 = await err(); yes(/中途断了|broke off/.test(m3), m3); eq(n, 2);
+    window.fetch = async () => new Response(JSON.stringify({ error: { message: 'context too long' } }), { headers: { 'content-type': 'application/json' } }); eq(await err(), 'context too long');
+  } finally { window.fetch = oldFetch; if (oldAi === null) localStorage.removeItem('pw.ai'); else localStorage.setItem('pw.ai', oldAi); }
+  const cs = pageChunks(`[page 1]\n${'a'.repeat(7000)}\n\n[page 2]\n${'b'.repeat(7000)}\n\n[page 3]\nshort`, 12000); eq(cs.map((c) => [c.from, c.to]), [[1, 1], [2, 3]]);
 });
 if (keep) localStorage.setItem('pw.last', keep);
 

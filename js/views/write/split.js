@@ -2,7 +2,7 @@
 // 别人的论文（资料库 PDF）：学它的结构和写法、做读书笔记；自己的草稿（当前稿件，包括 AI 写的）：反过来整理出构思、大纲、证据和问题，再一段段改
 import { h, t, fill, uid, toast, clip, explainIn, stamp, ask, today } from '../../core.js';
 import { S, doc, touch, bib, secName, pickInput } from '../../store.js';
-import { chat, parseItems, one, pool } from '../../ai.js';
+import { chat, parseItems, one, pool, AiError } from '../../ai.js';
 import { similar, cleanDoi, authorLine } from '../../bib.js';
 import { countWords, sectionParas, stripComments, detex } from '../../latex.js';
 import { editList, findQuote } from '../../edits.js';
@@ -60,6 +60,11 @@ export async function split(el) {
     const old = SP.res[mode]; if (old && !Object.keys(old.done || {}).length && !(await ask(t('重新拆？', 'Take it apart again?'), t('上次拆出来、还没放进去的结果会被替换。', 'The previous result, not added yet, will be replaced.'), t('重新拆', 'Again')))) return;
     tk.run(t('正在拆文章…', 'Taking the paper apart…'), async (ctx) => { const R = mode === 'mine' ? await runMine(w, sel, ctx) : await runOther(w, it, sel, ctx); SP.res[mode] = R; touch(); draw(); });
   };
+  const retry = (R) => tk.run(t('正在重试没完成的几步…', 'Retrying the failed steps…'), async (ctx) => {
+    const only = (R.fails || []).map((f) => f.id); const sel = new Set(R.sel);
+    if (R.mode === 'mine') await runMine(w, sel, ctx, R, only); else { const it = S.p.lib.find((x) => x.id === R.item); if (!it) throw new Error(t('这篇 PDF 已经从资料库移除了', 'This PDF was removed from the library')); await runOther(w, it, sel, ctx, R, only); }
+    touch(); draw(); if (!R.fails.length) toast(t('都补上了', 'All steps are done now'), 'good');
+  });
   const draw = () => {
     const mode = SP.mode; const sel = new Set(SP.on[mode]); const pdfs = S.p.lib.filter((x) => x.type === 'pdf' && !x.scanned); const d = doc();
     if (mode === 'other' && !pdfs.some((x) => x.id === SP.item)) SP.item = pdfs[0]?.id || '';
@@ -74,7 +79,7 @@ export async function split(el) {
     const R = SP.res[mode] && (mode === 'mine' || SP.res[mode].item === SP.item) ? SP.res[mode] : null;
     fill(box, src, h('h3', t('拆出哪些部分', 'What to take out')), parts,
       row(btn(t('开始拆', 'Take it apart'), () => start(mode, sel, it), 'main'), btn(t('全选', 'All'), () => { SP.on[mode] = PARTS().filter((p) => p[2][mode]).map((p) => p[0]); touch(); draw(); }, 'quiet'), btn(t('全不选', 'None'), () => { SP.on[mode] = []; touch(); draw(); }, 'quiet')),
-      h('small', note), tk.el, R ? (mode === 'mine' ? mineView(w, R, tk, draw) : otherView(w, R, tk, draw)) : null);
+      h('small', note), tk.el, R ? [failBox(R, () => retry(R)), mode === 'mine' ? mineView(w, R, tk, draw) : otherView(w, R, tk, draw)] : null);
   };
   fill(el, head(t('拆文章', 'Take apart'), t('把一篇文章拆成起草里的各个部分。别人的论文：学它的结构和写法、做读书笔记；你自己的草稿（包括 AI 写的）：反过来整理出构思、大纲和问题，再一段段改。拆完先预览，勾选的才放进去。', 'Take a paper apart into the drafting parts. Someone else’s paper: learn its structure and take reading notes. Your own draft (AI-written included): recover the idea, outline and problems, then revise paragraph by paragraph. You preview first; only what you tick is added.')),
     seg([['mine', t('自己的草稿（当前稿件）', 'My draft (this manuscript)')], ['other', t('别人的论文（资料库 PDF）', 'Someone else’s paper (library PDF)')]], SP.mode, (v) => { SP.mode = v; touch(); draw(); }, t('拆哪种文章', 'What to take apart')), box);
@@ -100,17 +105,27 @@ For each section, numbered as given (S…): <sec s="section number" status="outl
 For each paragraph [P…]: <p n="paragraph number" role="${ROLES().map((r) => r[0]).join('|')}"><point>ONE sentence in ${paperLang()} stating what the paragraph says (its claim, not its topic)</point><need>evidence the paragraph relies on but does not give (data, figure, citation), or empty</need><issue>its main problem, or empty: no clear point, two points in one, does not follow from the paragraph before, repeats another paragraph, claim without support, vague wording</issue><fix>how to fix it, or empty</fix></p>
 Write goal, todo, need, issue and fix in ${explainIn()}.`;
 
-async function runMine(w, sel, { signal, say }) {
-  const d = doc(); const has = (n) => sel.has(n); const I = w.idea; const R = { mode: 'mine', at: stamp(), sel: sorted(sel), put: {}, done: {} };
+/** 一步一步跑：某一步失败不连累别的步，全都失败才报错。返回没完成的步骤 */
+async function runSteps(steps, say, signal) {
+  let n = 0; const fails = []; const errs = [];
+  const go = async (s) => { try { await s.fn(); } catch (e) { if (e.name === 'AbortError' || signal?.aborted) throw e; if (!(e instanceof AiError) && e.constructor !== Error) console.error(e); fails.push({ id: s.id, name: s.name, msg: e.message || String(e) }); errs.push(e); } say(t(`已完成 ${++n} / ${steps.length} 步`, `${n} of ${steps.length} steps done`)); };
+  for (const s of steps.filter((x) => x.first)) await go(s); // 别的步要用它的结果
+  await pool(steps.filter((x) => !x.first), 2, go);
+  if (steps.length && fails.length === steps.length) throw errs[0];
+  return fails;
+}
+
+/** R0、only：重试时传入上次的结果和没完成的步骤 */
+async function runMine(w, sel, { signal, say }, R0 = null, only = null) {
+  const d = doc(); const has = (n) => sel.has(n); const I = w.idea; const R = R0 || { mode: 'mine', at: stamp(), sel: sorted(sel), put: {}, done: {} };
   const P = new Map(d.paras.map((p) => [p.n, p])); const at = (v) => { const p = P.get(numOf(v)); return p ? { src: paraKey(p), n: p.n } : { src: '', n: 0 }; };
   // 原话先按原文找（容许空白和注释的差别），找不到再去掉 LaTeX 命令比一次：AI 常把 Fig.~\ref{x} 抄成 Fig. 2
   const plainAll = loose(d.paras.map((p) => p.plain).join(' '));
   const found = (q) => { const s = String(q || '').trim(); if (!s) return null; if (findQuote(s)) return true; const l = loose(detex(s)); return l.length >= 12 && plainAll.includes(l); };
   const secs = outlineSecs(d); const labels = new Set(d.floats.map((f) => f.label).filter(Boolean)); const steps = [];
-  if ([4, 5, 6, 11, 12].some(has)) R.outline = secs.map(({ s, paras }) => ({ key: s.key, idx: s.index, title: s.title, level: s.level, goal: '', status: '', todo: '', paras: paras.map((p) => ({ id: uid(), n: p.n, src: paraKey(p), point: '', orig: '', role: '', ev: evOf(d, p, labels), need: '', issue: '', fix: '', plain: clip(p.plain, 160) })) }));
-  const globalIssues = [];
+  if ([4, 5, 6, 11, 12].some(has) && !R.outline) R.outline = secs.map(({ s, paras }) => ({ key: s.key, idx: s.index, title: s.title, level: s.level, goal: '', status: '', todo: '', paras: paras.map((p) => ({ id: uid(), n: p.n, src: paraKey(p), point: '', orig: '', role: '', ev: evOf(d, p, labels), need: '', issue: '', fix: '', plain: clip(p.plain, 160) })) }));
   // 全文一次：一句话贡献、问题卡、贡献点、素材、符号术语、整篇的结构问题
-  if ([1, 2, 3, 8, 9, 12].some(has)) steps.push(async () => {
+  if ([1, 2, 3, 8, 9, 12].some(has)) steps.push({ id: 'global', name: t('构思、贡献、素材、符号术语和整篇的问题', 'Idea, contributions, materials, notation and whole-paper problems'), fn: async () => {
     const syms = has(9) ? symbolsOf(d).slice(0, 50) : []; const ft = fullText(60000); R.cut = ft.cut;
     const blocks = [
       has(1) && '<one p="paragraph number"><text>the paper\'s contribution in one sentence: what is done, under which conditions, better than what, by how much</text><quote>a supporting sentence copied verbatim</quote></one>',
@@ -127,32 +142,32 @@ async function runMine(w, sel, { signal, say }) {
     if (has(3)) R.contribs = parseItems(r, 'c').filter((x) => x.text).map((x) => { const ok = found(x.quote); return { id: uid(), text: x.text, ev: x.ev || '', ...at(x.p), quote: x.quote || '', ok, on: ok !== false && !I.contribs.some((y) => similar(y.text, x.text) > 0.8) }; });
     if (has(8)) R.mats = parseItems(r, 'm').filter((x) => x.text).map((x) => { const ok = found(x.quote); return { id: uid(), kind: MAT_KINDS()[x.kind] ? x.kind : 'note', title: x.title || clip(x.text, 30), text: x.text, ...at(x.p), quote: x.quote || '', ok, on: ok !== false }; });
     if (has(9)) { const ok = new Set(syms.map((x) => x.sym)); R.symbols = parseItems(r, 's').filter((x) => x.sym && ok.has(x.sym)).map((x) => ({ sym: x.sym, meaning: x.text || '', on: !!x.text && !w.symbols[x.sym] })); R.terms = parseItems(r, 't').filter((x) => x.pref).map((x) => ({ pref: x.pref, avoid: String(x.avoid || '').split(/[,，]/).map((s) => s.trim()).filter(Boolean), why: x.why || '', on: !w.terms.some((y) => y.pref === x.pref) })); }
-    if (has(12)) for (const x of parseItems(r, 'issue')) if (x.text) { const p = P.get(numOf(x.p)); globalIssues.push({ id: uid(), kind: ISSUE()[x.kind] ? x.kind : 'other', text: x.text, fix: x.fix || '', n: p?.n || 0, src: p ? paraKey(p) : '', sec: p && d.sections[p.sec] ? secName(d.sections[p.sec]) : '' }); }
-  });
+    if (has(12)) R.gIssues = parseItems(r, 'issue').filter((x) => x.text).map((x) => { const p = P.get(numOf(x.p)); return { id: uid(), kind: ISSUE()[x.kind] ? x.kind : 'other', text: x.text, fix: x.fix || '', n: p?.n || 0, src: p ? paraKey(p) : '', sec: p && d.sections[p.sec] ? secName(d.sections[p.sec]) : '' }; });
+  } });
   // 按章节分批：反向大纲、每段的作用、缺的证据、进度、段落的问题
   if (R.outline) {
     const batches = []; let cur = null; for (const x of secs) { const len = x.paras.reduce((a, p) => a + p.text.length, 0); if (!cur || cur.len + len > 14000) { cur = { len: 0, xs: [] }; batches.push(cur); } cur.xs.push(x); cur.len += len; }
-    for (const b of batches) steps.push(async () => {
+    batches.forEach((b, k) => steps.push({ id: `sec${k}`, name: t(`反向大纲：${clip(b.xs.map((x) => x.s.title).join('、'), 40)}`, `Reverse outline: ${clip(b.xs.map((x) => x.s.title).join(', '), 40)}`), fn: async () => {
       const text = b.xs.map(({ s, paras }) => `### S${s.index} ${secName(s)}\n${numbered(paras) || '(no text yet)'}`).join('\n\n');
       const r = await chat({ task: t('拆文章：反向大纲', 'Take apart: reverse outline'), signal, system: SEC_SYS(), user: `${brief()}\n\n${clip(text, 30000)}` });
       for (const x of parseItems(r, 'sec')) { const it = R.outline.find((y) => y.idx === numOf(x.s)); if (!it) continue; it.goal = x.goal || ''; it.todo = x.todo || ''; it.status = STATUS().some((s) => s[0] === x.status) ? x.status : ''; }
-      const ps = new Map(R.outline.flatMap((y) => y.paras.map((p) => [p.n, p]))); for (const x of parseItems(r, 'p')) { const p = ps.get(numOf(x.n)); if (!p) continue; p.point = x.point || ''; p.orig = p.point; p.role = ROLES().some((y) => y[0] === x.role) ? x.role : 'other'; p.need = x.need || ''; p.issue = x.issue || ''; p.fix = x.fix || ''; }
-    });
+      const ps = new Map(R.outline.flatMap((y) => y.paras.map((p) => [p.n, p]))); for (const x of parseItems(r, 'p')) { const p = ps.get(numOf(x.n)); if (!p) continue; p.point = x.point || ''; p.orig = p.point; p.nopoint = false; p.role = ROLES().some((y) => y[0] === x.role) ? x.role : 'other'; p.need = x.need || ''; p.issue = x.issue || ''; p.fix = x.fix || ''; }
+    } }));
   }
   // 引用：本机对照 .bib，再去数据库核对还没查过的条目
-  if (has(10)) steps.push(async () => {
+  if (has(10)) steps.push({ id: 'refs', name: t('核对引用的文献', 'Checking cited references'), fn: async () => {
     const cited = [...new Set(d.cites.flatMap((c) => c.keys))]; const bs = bib(); const todo = bs.filter((b) => cited.includes(b.key) && !S.p.refs[b.key]); let k = 0;
     await pool(todo, 2, async (b) => { let r; try { r = await checkRef(b, signal); } catch (e) { if (e.name === 'AbortError') throw e; r = { status: 'error', msg: e.message }; } S.p.refs[b.key] = { ...r, at: today() }; if (++k % 3 === 0) say(t(`正在核对文献 ${k} / ${todo.length}`, `Checking references ${k} of ${todo.length}`)); });
     R.cites = cited.map((key) => { const b = bs.find((x) => x.key === key); const c = S.p.refs[key]; return { key, inBib: !!b, title: b?.title || b?.raw || '', check: b ? c?.status || '' : '', retracted: !!c?.retracted, pdf: S.p.lib.some((x) => x.key === key && !x.scanned) }; });
-  });
-  let n = 0; await pool(steps, 2, async (f) => { await f(); say(t(`已完成 ${++n} / ${steps.length} 步`, `${n} of ${steps.length} steps done`)); });
+  } });
+  R.fails = await runSteps(only ? steps.filter((s) => only.includes(s.id)) : steps, say, signal);
   // 本机就能算的
   if (R.outline) {
     for (const x of R.outline) for (const p of x.paras) if (!p.point) { p.point = p.plain; p.orig = p.plain; p.nopoint = true; }
     const top = Math.min(...R.outline.map((x) => x.level)); let parent = null;
     if (has(11)) { R.status = []; for (const x of R.outline) { if (x.level === top) { parent = { key: x.key, title: x.title, status: x.status || 'draft', todo: x.todo, cur: w.sec[x.key]?.status || '' }; parent.on = parent.cur !== parent.status || !!parent.todo; R.status.push(parent); } else if (parent && x.todo) parent.todo = [parent.todo, `${x.title}: ${x.todo}`].filter(Boolean).join('；'); } }
-    if (has(12)) R.issues = [...globalIssues, ...R.outline.flatMap((x) => x.paras.filter((p) => p.issue).map((p) => ({ id: uid(), kind: 'para', text: p.issue, fix: p.fix, n: p.n, src: p.src, sec: x.title })))];
-  } else if (has(12)) R.issues = globalIssues;
+  }
+  if (has(12)) { const keep = new Map((R.issues || []).map((x) => [x.text, x])); R.issues = [...(R.gIssues || []), ...(R.outline || []).flatMap((x) => x.paras.filter((p) => p.issue).map((p) => ({ id: uid(), kind: 'para', text: p.issue, fix: p.fix, n: p.n, src: p.src, sec: x.title })))].map((x) => keep.get(x.text) || x); }
   if (has(7)) { const tops = secs.filter((x) => x.s.level === Math.min(...secs.map((y) => y.s.level))); const ws = tops.map((x) => secWords(x.s)); const sum = ws.reduce((a, b) => a + b, 0) || 1; const typ = typical(w); R.shares = tops.map((x, i) => ({ key: x.s.key, title: x.s.title, words: ws[i], share: Math.round((ws[i] / sum) * 100), model: typ.get(KIND_OF(x.s.title)) ?? null })); }
   if (has(13)) R.bi = d.sections.filter((s) => !s.abstract && s.level <= 2).map((s) => { const n2 = sectionParas(d, s, false).length; const had = !!w.bi[s.key]?.length; return { key: s.key, title: secName(s), n: n2, has: had, on: !had && n2 > 0 }; }).filter((x) => x.n);
   return R;
@@ -165,20 +180,36 @@ function typical(w) { const g = new Map(); for (const p of w.model?.papers || []
 export function refsAt(s) { let at = -1; for (const m of s.matchAll(/(?:^|\n)[ \t]*(?:[IVX\d]+\.?[ \t]+)?(?:references|bibliography|参考文献|literature cited)[ \t]*(?:\n|(?=\[1\]|1\.\s))/gi)) if (m.index > s.length * 0.3) at = m.index; return at; }
 export function parseAuthors(s) { return String(s || '').split(/;|\s+and\s+|，|、/).map((x) => x.trim()).filter(Boolean).slice(0, 15).map((a) => { if (a.includes(',')) { const [f, ...g] = a.split(','); return { family: f.trim(), given: g.join(' ').trim() }; } const ws = a.split(/\s+/); return { family: ws.pop(), given: ws.join(' ') }; }); }
 
-async function runOther(w, it, sel, { signal, say }) {
+/** 按页把正文切成几块，每块不超过 max 个字 */
+export function pageChunks(body, max = 12000) {
+  const out = []; let cur = null;
+  for (const pg of body.split(/(?=\[page \d+\]\n)/).filter((x) => x.trim())) { const n = numOf(pg.match(/^\[page (\d+)\]/)?.[1]); if (!cur || cur.text.length + pg.length > max) { cur = { from: n, to: n, text: '' }; out.push(cur); } cur.text += (cur.text ? '\n\n' : '') + pg.slice(0, max); cur.to = n; }
+  return out;
+}
+async function runOther(w, it, sel, { signal, say }, R0 = null, only = null) {
   const pages = await pagesOf(it); if (!pages.length) throw new Error(t('这份 PDF 没有读出文字', 'No text could be read from this PDF'));
-  const has = (n) => sel.has(n); const R = { mode: 'other', at: stamp(), sel: sorted(sel), item: it.id, name: itemName(it), put: {}, done: {}, words: countWords(pages.join(' ')) };
-  const all = pages.map((p, i) => `[page ${i + 1}]\n${p}`).join('\n\n'); const cut = refsAt(all); const body = cut > 0 ? all.slice(0, cut) : all; R.cut = body.length > 60000;
+  const has = (n) => sel.has(n); const R = R0 || { mode: 'other', at: stamp(), sel: sorted(sel), item: it.id, name: itemName(it), put: {}, done: {}, words: countWords(pages.join(' ')) };
+  const all = pages.map((p, i) => `[page ${i + 1}]\n${p}`).join('\n\n'); const cut = refsAt(all); const body = cut > 0 ? all.slice(0, cut) : all; R.cut = body.length > 120000;
   const check = (q, pg) => { const v = q ? verifyQuote(q, pages, numOf(pg)) : null; return { page: v || numOf(pg), ok: q ? !!v : null, quote: q || '' }; };
-  const steps = [];
-  if ([4, 5, 6, 7, 14].some(has)) steps.push(async () => {
-    const r = await chat({ task: t('拆文章：结构和写法', 'Take apart: structure'), signal, system: `Task: take apart how this published paper is written, so another author can learn from it. List its sections and subsections in order, copying each heading exactly as printed, with a generic name another paper could use (for example "Problem formulation", "Proposed method"). Then go through the main body paragraphs section by section (skip captions, footnotes, lone equations and the references; at most 12 paragraphs per section). For each paragraph give its role, what it says in one sentence, the evidence it uses, and a content-free instruction for writing such a paragraph in another paper. Write role, point, how and the generic name in ${explainIn()}; keep headings verbatim.\nReturn for each section: <s n="1, 2, …" level="1|2" page="n"><head>heading, verbatim</head><generic>generic name</generic><role>what the section does for the argument</role></s>\nthen for each paragraph: <p s="section number" role="${ROLES().map((x) => x[0]).join('|')}" page="n"><point>what it says</point><ev>figures, tables, equations or citations it relies on, or empty</ev><how>instruction, for example: point out what current methods cannot do, naming two or three families with citations</how><quote>its first sentence, verbatim</quote></p>\nthen <moves>the steps of the introduction, one per line</moves>`, user: `Paper: ${it.title}\n\n${body.slice(0, 60000)}` });
-    const ss = parseItems(r, 's').filter((x) => x.head); const sh = shares(pages, ss.map((x) => x.head));
-    R.struct = { moves: lines(one(r, 'moves')?.text), secs: ss.map((x, i) => ({ n: numOf(x.n) || i + 1, head: x.head, generic: x.generic || '', level: numOf(x.level) === 2 ? 2 : 1, role: x.role || '', share: sh[i], found: sh[i] !== null, page: numOf(x.page), paras: [] })) };
-    for (const x of parseItems(r, 'p')) { const s = R.struct.secs.find((y) => y.n === numOf(x.s)); if (!s || !x.point) continue; s.paras.push({ role: ROLES().some((y) => y[0] === x.role) ? x.role : 'other', point: x.point, ev: x.ev || '', how: x.how || '', ...check(x.quote, x.page) }); }
-    R.put[14] = !w.outline?.items?.length;
-  });
-  if ([1, 2, 3, 8, 9].some(has)) steps.push(async () => {
+  const steps = []; const chunks = pageChunks(body.slice(0, 120000));
+  if ([4, 5, 6, 7, 14].some(has)) {
+    // 先拿章节目录：每段只给开头，输入短、输出也短
+    const heads = body.split(/\n\n+/).map((x) => clip(x.trim(), 200)).filter(Boolean).join('\n\n').slice(0, 40000);
+    steps.push({ id: 'outline', first: true, name: t('章节结构', 'Sections'), fn: async () => {
+      const r = await chat({ task: t('拆文章：章节结构', 'Take apart: sections'), signal, system: `Task: list the sections and subsections of this published paper in order, so another author can learn from its structure. Each block of the text is the opening of one paragraph; headings usually start a block. Copy each heading exactly as printed, give a generic name another paper could use (for example "Problem formulation", "Proposed method") and say in one sentence what the section does for the argument. Write generic and role in ${explainIn()}.\nReturn for each section: <s n="1, 2, …" level="1|2" page="n"><head>heading, verbatim</head><generic>generic name</generic><role>what it does</role></s>\nthen <moves>the steps of the introduction, one per line</moves>`, user: `Paper: ${it.title}\n\n${heads}` });
+      const ss = parseItems(r, 's').filter((x) => x.head); if (!ss.length) throw new Error(t('没认出章节标题', 'No section headings were recognised')); const sh = shares(pages, ss.map((x) => x.head));
+      R.struct = { moves: lines(one(r, 'moves')?.text), secs: ss.map((x, i) => ({ n: numOf(x.n) || i + 1, head: x.head, generic: x.generic || '', level: numOf(x.level) === 2 ? 2 : 1, role: x.role || '', share: sh[i], found: sh[i] !== null, page: numOf(x.page), paras: [] })) };
+      R.put[14] ??= !w.outline?.items?.length;
+    } });
+    // 再按页分块逐段拆
+    chunks.forEach((c, k) => steps.push({ id: `paras${k}`, name: t(`逐段拆：第 ${c.from}–${c.to} 页`, `Paragraphs: pages ${c.from}–${c.to}`), fn: async () => {
+      if (!R.struct?.secs.length) throw new Error(t('要先拆出章节结构，这一步才能做', 'The sections must be found first'));
+      const r = await chat({ task: t('拆文章：逐段拆', 'Take apart: paragraphs'), signal, system: `Task: go through the main body paragraphs in this part of a published paper, so another author can learn how it is written. Skip captions, footnotes, lone equations, page headers and the references; at most 25 paragraphs. The paper's sections are listed; say which one each paragraph belongs to. For each paragraph give its role, what it says in one sentence, the evidence it uses, and a content-free instruction for writing such a paragraph in another paper. Write point and how in ${explainIn()}.\nReturn for each paragraph: <p s="section number from the list" role="${ROLES().map((x) => x[0]).join('|')}" page="n"><point>what it says</point><ev>figures, tables, equations or citations it relies on, or empty</ev><how>instruction, for example: point out what current methods cannot do, naming two or three families with citations</how><quote>its first sentence, verbatim</quote></p>\nIf this part has no body paragraphs, return NONE.`, user: `Paper: ${it.title}\nSections:\n${R.struct.secs.map((s) => `${s.n}. ${s.head}`).join('\n')}\n\nThis part (pages ${c.from}–${c.to}):\n${c.text}` });
+      for (const s of R.struct.secs) s.paras = s.paras.filter((p) => p.chunk !== k); // 重试时先去掉这一块上次的结果
+      parseItems(r, 'p').forEach((x, i) => { const s = R.struct.secs.find((y) => y.n === numOf(x.s)); if (!s || !x.point) return; s.paras.push({ chunk: k, i, role: ROLES().some((y) => y[0] === x.role) ? x.role : 'other', point: x.point, ev: x.ev || '', how: x.how || '', ...check(x.quote, x.page) }); });
+    } }));
+  }
+  if ([1, 2, 3, 8, 9].some(has)) steps.push({ id: 'read', name: t('读书笔记', 'Reading notes'), fn: async () => {
     const blocks = [
       has(1) && '<one page="n"><text>the paper\'s contribution in one sentence: what it does, under which conditions, better than what, by how much</text><quote>a supporting sentence, verbatim</quote></one>',
       has(2) && 'for each of problem, gap, method, evidence (data and experiments), conclusion (main findings, with numbers), limit (limitations it admits or that are evident): <card f="problem|gap|method|evidence|conclusion|limit" page="n"><text>one to three sentences</text><quote>a supporting sentence, verbatim</quote></card>',
@@ -186,24 +217,29 @@ async function runOther(w, it, sel, { signal, say }) {
       has(8) && 'facts worth reusing (data sets, setup, parameters, results with numbers), at most eight: <m kind="data|exp|note" page="n"><title>short title</title><text>the facts, numbers exactly as printed</text><quote>a sentence, verbatim</quote></m>',
       has(9) && 'technical terms a newcomer should learn, at most twelve: <t page="n"><term>the term as printed</term><zh>its usual Chinese translation</zh><meaning>what it means in this paper</meaning><quote>a sentence using it, verbatim</quote></t>',
     ].filter(Boolean);
-    const r = await chat({ task: t('拆文章：读书笔记', 'Take apart: reading notes'), signal, system: `Task: make reading notes on this paper using only its text. Write text, ev, title, meaning in ${explainIn()}; keep method names and numbers as in the paper. For every item copy one supporting sentence verbatim with its page.\nReturn only these blocks:\n${blocks.map((b) => `- ${b}`).join('\n')}`, user: `Paper: ${it.title}\n\n${body.slice(0, 60000)}` });
+    const r = await chat({ task: t('拆文章：读书笔记', 'Take apart: reading notes'), signal, system: `Task: make reading notes on this paper using only its text. Write text, ev, title, meaning in ${explainIn()}; keep method names and numbers as in the paper. For every item copy one supporting sentence verbatim with its page.\nReturn only these blocks:\n${blocks.map((b) => `- ${b}`).join('\n')}`, user: `Paper: ${it.title}\n\n${body.slice(0, 50000)}` });
     const c = w.notes[it.id] || {};
     const o = one(r, 'one'); if (has(1) && o?.text) { R.one = { text: o.text, ...check(o.quote, o.page) }; R.put[1] = !c.one && R.one.ok !== false; }
     if (has(2)) { R.card = {}; for (const x of parseItems(r, 'card')) if (x.f && x.text && NOTE_OF[x.f]) { const v = check(x.quote, x.page); R.card[x.f] = { text: x.text, ...v, on: !(c[NOTE_OF[x.f]] || '').trim() && v.ok !== false }; } }
     if (has(3)) R.contribs = parseItems(r, 'c').filter((x) => x.text).map((x) => { const v = check(x.quote, x.page); return { id: uid(), text: x.text, ev: x.ev || '', ...v, on: v.ok !== false }; });
     if (has(8)) R.mats = parseItems(r, 'm').filter((x) => x.text).map((x) => { const v = check(x.quote, x.page); return { id: uid(), kind: MAT_KINDS()[x.kind] ? x.kind : 'note', title: x.title || clip(x.text, 30), text: x.text, ...v, on: v.ok !== false }; });
     if (has(9)) R.terms = parseItems(r, 't').filter((x) => x.term).map((x) => { const v = check(x.quote, x.page); return { id: uid(), term: x.term, zh: x.zh || '', meaning: x.meaning || '', ...v, on: v.ok !== false && !(w.glossary || []).some((g) => loose(g.term) === loose(x.term)) }; });
-  });
-  if (has(10)) steps.push(async () => {
+  } });
+  if (has(10)) steps.push({ id: 'refs', name: t('参考文献列表', 'Reference list'), fn: async () => {
     const refs = cut > 0 ? all.slice(cut, cut + 30000) : all.slice(Math.floor(all.length * 0.7)).slice(-30000); const L = loose(refs);
     const r = await chat({ task: t('拆文章：参考文献', 'Take apart: references'), signal, system: `Task: list the entries of this paper's reference list, in order.${cut > 0 ? '' : ' The text is the end of the paper; find the reference list in it.'} Copy each title exactly as printed. At most 80 entries.\nReturn for each entry: <r n="its number as printed, or empty"><title>title</title><authors>Family, Given; Family, Given</authors><year>yyyy</year><venue>journal, conference or publisher</venue><doi>DOI if printed, or empty</doi></r>\nIf there is no reference list, return NONE.`, user: refs });
     R.refs = parseItems(r, 'r').filter((x) => x.title).map((x) => ({ id: uid(), n: x.n || '', title: x.title, authors: parseAuthors(x.authors), year: (String(x.year || '').match(/\d{4}/) || [''])[0], venue: x.venue || '', doi: cleanDoi(x.doi), ok: L.includes(loose(x.title).slice(0, 50)), on: false }));
-  });
-  let n = 0; await pool(steps, 2, async (f) => { await f(); say(t(`已完成 ${++n} / ${steps.length} 步`, `${n} of ${steps.length} steps done`)); });
+  } });
+  // 章节结构要重做的话，逐段的结果也得跟着重做
+  if (only?.includes('outline')) only = [...only, ...steps.filter((s) => s.id.startsWith('paras')).map((s) => s.id)];
+  R.fails = await runSteps(only ? steps.filter((s) => only.includes(s.id)) : steps, say, signal);
+  if (R.struct) for (const s of R.struct.secs) s.paras.sort((a, b) => a.chunk - b.chunk || a.i - b.i);
   return R;
 }
 
 // ---------- 预览 ----------
+/** 有几步没完成：说清楚是哪几步、为什么，可以只重试这几步 */
+const failBox = (R, retry) => (R.fails?.length ? h('div.split-fail', { role: 'alert' }, h('strong', t(`有 ${R.fails.length} 步没完成，下面缺了对应的部分：`, `${R.fails.length} step(s) did not finish, so those parts are missing below:`)), h('ul', R.fails.map((f) => h('li', h('span', f.name), t('：', ': '), h('small', f.msg)))), row(btn(t('只重试这几步', 'Retry just these steps'), retry, 'main'))) : null);
 const onBox = (x, k = 'on', label = t('要这一条', 'Keep this')) => h('input', { type: 'checkbox', checked: !!x[k], 'aria-label': label, onchange: (e) => { x[k] = e.target.checked; touch(); } });
 function partCard(R, n, kids, { note = '', toggle = true } = {}) {
   const p = PARTS().find((x) => x[0] === n); if (R.put[n] === undefined) R.put[n] = true;
