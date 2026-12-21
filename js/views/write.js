@@ -1,4 +1,4 @@
-// 起草：从零开始写一篇论文。新建 → 拆文章 → 素材 → 构思 → 大纲 → 读文献 → 写作 → 图表公式 → 规范 → 中英对照 → 进度
+// 起草：从零开始写一篇论文。各页在左栏竖着排（左栏顶上切换“稿件 / 起草”）：新建 → 拆文章 → 素材 → 构思 → 大纲 → 读文献 → 写作 → 图表公式 → 规范 → 中英对照 → 进度
 import { t } from '../core.js';
 import { newPaper, material } from './write/start.js';
 import { split } from './write/split.js';

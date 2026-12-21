@@ -42,6 +42,7 @@ a { color: var(--blue); }
 .rail a { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px; border-radius: var(--r); color: var(--rail-ink); text-decoration: none; }
 .rail a:hover { color: var(--rail-on); background: #ffffff12; } .rail a[aria-current] { background: var(--rail-bg); color: var(--rail-on); font-weight: 600; }
 .rail a.gap { margin-top: auto; } .rail a.off { color: #9db1c3; }
+.rail .mode { display: flex; gap: 2px; padding: 3px; margin-bottom: 8px; background: #00000030; border-radius: calc(var(--r) + 2px); flex: none; } .rail .mode a { flex: 1; justify-content: center; padding: 6px 4px; font-weight: 600; } .rail .mode a:not([aria-current]) { color: var(--rail-ink); font-weight: 500; }
 .rail b { font-size: 12px; font-weight: 600; background: #ff8d7f; color: #3a0d08; border-radius: 9px; padding: 0 7px; line-height: 18px; } .rail b.warn { background: #f1cd74; color: #3d2a00; }
 .work { grid-row: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--pane); }
 .tabs { display: flex; gap: 2px; padding: 6px 14px 0; border-bottom: 1px solid var(--line); overflow: auto hidden; flex: none; scrollbar-width: thin; }
@@ -131,7 +132,7 @@ dialog { border: 1px solid var(--line); border-radius: 10px; padding: 0; width: 
 @media (min-width: 1081px) { .toggle-sheet { display: none; } }
 @media (max-width: 720px) {
   .bi-row { grid-template-columns: minmax(0, 1fr); } .bi-mid { flex-direction: row; padding-top: 0; } body.focus #app, body.focus.has-paper #app { grid-template-columns: minmax(0, 1fr); }
-  #app, .has-paper #app { grid-template: 48px auto minmax(0, 1fr) / minmax(0, 1fr); } .rail { grid-row: 2; flex-direction: row; padding: 5px 8px; } .rail a { white-space: nowrap; padding: 6px 10px; } .rail a.gap { margin-top: 0; } .work, .has-paper .sheet { grid-row: 3; grid-column: 1; } .view { padding: 14px 14px 60px; } .hide-s, .top .name, .brand .word { display: none; } .top { gap: 6px; padding: 0 10px; } .top button { padding: 4px 9px; font-size: 13px; } .landing h1 { font-size: 26px; } .sheet-bar { flex-wrap: wrap; } .sheet-bar .grow { display: none; }
+  #app, .has-paper #app { grid-template: 48px auto minmax(0, 1fr) / minmax(0, 1fr); } .rail { grid-row: 2; flex-direction: row; padding: 5px 8px; } .rail a { white-space: nowrap; padding: 6px 10px; } .rail a.gap { margin-top: 0; } .rail .mode { margin: 0 6px 0 0; } .rail .mode a { padding: 4px 10px; } .work, .has-paper .sheet { grid-row: 3; grid-column: 1; } .view { padding: 14px 14px 60px; } .hide-s, .top .name, .brand .word { display: none; } .top { gap: 6px; padding: 0 10px; } .top button { padding: 4px 9px; font-size: 13px; } .landing h1 { font-size: 26px; } .sheet-bar { flex-wrap: wrap; } .sheet-bar .grow { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
 @media print { .top, .rail, .tabs, .sheet, .grip, .head .row, .no-print { display: none !important; } #app, .work, .pane { display: block !important; height: auto; overflow: visible; } html, body { height: auto; background: #fff; } }

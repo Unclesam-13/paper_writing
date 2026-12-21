@@ -37,13 +37,29 @@ function drawTop() {
     S.p && h('button', { type: 'button', class: n ? 'main' : '', onclick: saveCopy }, t('存成新副本', 'Save a new copy')), S.p && h('button.hide-s', { type: 'button', onclick: exportZip }, t('导出压缩包', 'Export ZIP')),
     h('button.lang', { type: 'button', onclick: () => setLang(getLang() === 'zh' ? 'en' : 'zh'), 'aria-label': getLang() === 'zh' ? 'Switch to English' : '切换到中文' }, getLang() === 'zh' ? 'EN' : '中文'));
 }
-function drawNav() { const { view } = route(); const c = left(); fill(nav, VIEWS.map((v) => h('a', { href: '#/' + v.id, 'aria-current': v === view ? 'page' : null, class: (!S.p && !FREE.has(v.id) ? 'off ' : '') + (v.id === 'chat' ? 'gap' : '') }, h('span', v.name()), running().some((j) => j.route.split('/')[0] === v.id) ? h('i.dot', { title: t('有任务在运行', 'A task is running') }) : null, c[v.id] ? h('b', c[v.id]) : v.id === 'settings' && !aiReady() ? h('b.warn', '!') : null))); }
+// 左栏分两种：稿件（改已有的稿子）和 起草（从头写）。问 AI、设置两边都有，打开它们不换左栏
+const SHARED = [chat, settings];
+const modeOf = (view) => (view === write ? 'draft' : SHARED.includes(view) ? prefs.get('mode', 'paper') : 'paper');
+function drawNav() {
+  const { view, tab } = route(); const mode = modeOf(view); const c = left(); const runs = running();
+  const dot = (test) => (runs.some((j) => test(j.route)) ? h('i.dot', { title: t('有任务在运行', 'A task is running') }) : null);
+  const inDraft = (r) => r.split('/')[0] === write.id;
+  const sw = h('div.mode', { role: 'group', 'aria-label': t('稿件或起草', 'Manuscript or drafting') },
+    h('a', { href: '#/' + prefs.get('route.paper', 'home'), 'aria-current': mode === 'paper' ? 'true' : null }, t('稿件', 'Manuscript'), mode === 'paper' ? null : dot((r) => !inDraft(r))),
+    h('a', { href: `#/${write.id}/${prefs.get('tab.write', write.tabs[0].id)}`, 'aria-current': mode === 'draft' ? 'true' : null }, t('起草', 'Draft'), mode === 'draft' ? null : dot(inDraft)));
+  const items = mode === 'draft'
+    ? write.tabs.map((x) => h('a', { href: `#/${write.id}/${x.id}`, 'aria-current': view === write && x === tab ? 'page' : null }, h('span', x.name()), dot((r) => r === `${write.id}/${x.id}`)))
+    : VIEWS.filter((v) => v !== write && !SHARED.includes(v)).map((v) => h('a', { href: '#/' + v.id, 'aria-current': v === view ? 'page' : null, class: !S.p && !FREE.has(v.id) ? 'off' : '' }, h('span', v === home ? t('概览', 'Overview') : v.name()), dot((r) => r.split('/')[0] === v.id), c[v.id] ? h('b', c[v.id]) : null));
+  const tail = SHARED.map((v, i) => h('a', { href: '#/' + v.id, 'aria-current': v === view ? 'page' : null, class: (i ? '' : 'gap ') + (!S.p && !FREE.has(v.id) ? 'off' : '') }, h('span', v.name()), dot((r) => r.split('/')[0] === v.id), v === settings && !aiReady() ? h('b.warn', '!') : null));
+  fill(nav, sw, items, tail);
+}
 
 let seq = 0;
 async function render() {
-  const my = ++seq; const { view, tab } = route(); prefs.set('tab.' + view.id, tab.id); document.body.dataset.view = view.id; document.body.classList.toggle('has-paper', !!S.p); document.title = `${view.name()} · Paper Writing`;
+  const my = ++seq; const { view, tab } = route(); prefs.set('tab.' + view.id, tab.id); document.body.dataset.view = view.id; document.body.classList.toggle('has-paper', !!S.p); document.title = `${view === write ? tab.name() : view.name()} · Paper Writing`;
+  const mode = modeOf(view); prefs.set('mode', mode); if (mode === 'paper' && !SHARED.includes(view)) prefs.set('route.paper', `${view.id}/${tab.id}`); // 记住每边最后在哪一页
   drawTop(); drawNav();
-  const many = view.tabs.length > 1 && (S.p || FREE.has(view.id)); tabs.hidden = !many;
+  const many = view !== write && view.tabs.length > 1 && (S.p || FREE.has(view.id)); tabs.hidden = !many; // 起草的各页在左栏，不再横着排
   fill(tabs, view.tabs.map((x) => h('a', { href: `#/${view.id}/${x.id}`, role: 'tab', 'aria-selected': String(x === tab) }, x.name())));
   if (!S.p && !FREE.has(view.id)) { fill(pane, h('div.empty', h('p', t('先打开一份稿件，再用这里的功能。', 'Open a manuscript first, then use the tools here.')), h('div.row', h('button.main', { type: 'button', onclick: openFolder }, t('打开稿件文件夹', 'Open a manuscript folder')), h('a.btn', { href: '#/home' }, t('其他打开方式', 'Other ways to open'))))); return; }
   const el = h('div.view'); try { await tab.render(el); } catch (e) { console.error(e); fill(el, h('p.note.bad', t('这一页出错了：', 'This page hit an error: ') + e.message)); }
