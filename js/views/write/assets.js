@@ -1,4 +1,4 @@
-// 起草 · 拆文章 · 图、表、公式
+// 起草 · 论文库 / 草稿体检 · 图、表、公式
 // 别人的论文：从 PDF 原页截出来（js/figx.js），表格拆成单元格，公式由 AI 还原成 LaTeX、和截图放在一起核对；
 // 自己的草稿：从稿件源码里逐个列出来，标出没被正文引用、没有标题的。都能放大看、改、下载、打包。
 import { h, t, fill, uid, toast, clip, stamp, download, copyText, modal, today, debounce } from '../../core.js';
@@ -34,14 +34,14 @@ export function assignSecs(R) { const secs = (R.struct?.secs || []).filter((s) =
 const pageText = (a) => { const z = Math.max(a.page, ...(a.parts || []).map((x) => x.page)); return z > a.page ? t(`第 ${a.page}–${z} 页`, `pp. ${a.page}–${z}`) : t(`第 ${a.page} 页`, `p. ${a.page}`); };
 /** 本机：读版面 → 找图注、表题、公式编号 → 截图存进浏览器。重截时，手动框选的和已经有的公式 LaTeX 会留下 */
 export async function pdfAssets(R, it, { signal, say }) {
-  const buf = await pdfBytes(it); if (!buf) throw new Error(t('这篇导入时只存了文字，没有原 PDF。先点上面的“补上原 PDF 文件”，再重试这一步。', 'Only the text of this paper was kept at import. Click “Add the original PDF” above, then retry this step.'));
+  const buf = await pdfBytes(it); if (!buf) throw new Error(t('这篇导入时只存了文字，没有原 PDF。先在“图表公式”里点“补上原 PDF 文件”，再重试这一步。', 'Only the text of this paper was kept at import. Click “Add the original PDF” under Figures, then retry this step.'));
   const { assets, missing } = await extractPdf(buf, { signal, say: (a, b, ph) => say(ph === 'read' ? t(`正在看版面：第 ${a} / ${b} 页`, `Reading the layout: page ${a} of ${b}`) : t(`正在截图：${a} / ${b} 页`, `Cropping: ${a} of ${b} pages`)) });
   const old = R.assets || []; const hand = old.filter((a) => a.manual && !assets.some((x) => sameNo(x, a))); const stay = new Set(hand.map((a) => akey(it.id, a.id)));
   for (const k of (await db.keys('blobs')).filter((x) => String(x).startsWith(`${S.p.id}/asset/${it.id}/`) && !stay.has(x))) { await db.del('blobs', k); if (urls.has(k)) { URL.revokeObjectURL(urls.get(k)); urls.delete(k); } }
-  const next = [];
+  const next = []; const taken = new Set(hand.map((a) => a.id));
   for (const a of assets) {
-    const id = uid(); if (a.blob) await db.put('blobs', akey(it.id, id), a.blob); const { blob, mask, lim, ...rest } = a; const was = a.k === 'eq' ? old.find((x) => sameNo(x, a) && x.tex) : null;
-    next.push({ ...rest, id, img: !!blob, on: a.k === 'tab' && !a.guess && (a.rows?.length || 0) >= 2, sec: 0, ...(was ? { tex: was.tex, texAi: was.texAi, on: was.on, extra: extraSymbols(was.tex, a.hint || '') } : null) });
+    const last = old.find((x) => sameNo(x, a) && !taken.has(x.id)); const id = last?.id || uid(); taken.add(id); if (a.blob) await db.put('blobs', akey(it.id, id), a.blob); const { blob, mask, lim, ...rest } = a; const was = a.k === 'eq' ? old.find((x) => sameNo(x, a) && x.tex) : null;
+    next.push({ ...rest, id, img: !!blob, sec: 0, ...(was ? { tex: was.tex, texAi: was.texAi, extra: extraSymbols(was.tex, a.hint || '') } : null) });
   }
   R.assets = [...next, ...hand]; R.missing = missing; R.av = ASSET_V; assignSecs(R);
   R.assetsAt = stamp();
@@ -53,7 +53,7 @@ export async function eqTex(R, { signal, say }, ids = null) {
   const xs = (R.assets || []).filter((a) => a.k === 'eq' && a.hint && (ids ? ids.includes(a.id) : !a.tex)); if (!xs.length) return;
   const groups = []; for (let i = 0; i < xs.length; i += 15) groups.push(xs.slice(i, i + 15)); let n = 0;
   await pool(groups, 2, async (g) => {
-    const r = await chat({ task: t('拆文章：公式还原成 LaTeX', 'Take apart: equations to LaTeX'), signal, system: EQ_SYS, user: g.map((a) => `[${a.id}] ${a.label}\nSentence before it: ${clip(a.ctx || '', 220) || '(none)'}\nText from the PDF:\n${a.hint}`).join('\n\n') });
+    const r = await chat({ task: t('拆论文：公式还原成 LaTeX', 'Take apart: equations to LaTeX'), signal, system: EQ_SYS, user: g.map((a) => `[${a.id}] ${a.label}\nSentence before it: ${clip(a.ctx || '', 220) || '(none)'}\nText from the PDF:\n${a.hint}`).join('\n\n') });
     for (const x of parseItems(r, 'e')) { const a = g.find((y) => y.id === String(x.n || '').replace(/[[\]\s]/g, '')); if (a && x.tex?.trim()) { a.tex = x.tex.trim(); a.texAi = true; a.extra = extraSymbols(a.tex, a.hint); } }
     n += g.length; say(t(`公式还原了 ${Math.min(n, xs.length)} / ${xs.length} 个`, `${Math.min(n, xs.length)} of ${xs.length} equations done`));
   });
@@ -109,8 +109,8 @@ function card(R, a, o) {
   const pic = h('div.asset-pic'); fillPic(pic, a, o);
   const tags = [a.guess && tag(a.k === 'tab' ? t('拿不准是不是这张表，请核对', 'Not sure this is the right table; check it') : t('位置是估的', 'Position guessed'), 'warn'), a.parts?.length > 1 && tag(t(`跨 ${a.parts.length} 页，已合并`, `Joined from ${a.parts.length} pages`), 'info'), a.manual && tag(t('手动框选', 'Cropped by hand')), !o.mine && a.k === 'tab' && !rowsOk(a) && tag(t('没有文字层，只有图', 'Image only, no text layer')), !o.mine && a.k === 'eq' && !a.tex && tag(t('还没还原成 LaTeX', 'No LaTeX yet')), a.k === 'eq' && a.extra?.length && tag(t('LaTeX 里有原文没有的符号', 'LaTeX has symbols not in the source'), 'bad'), o.mine && a.k !== 'eq' && (!a.key || !a.refd) && tag(t('正文没引用', 'Not referred to'), 'warn'), o.mine && a.k !== 'eq' && !a.title && tag(t('没有标题', 'No caption'), 'bad')].filter(Boolean);
   const open = () => openAsset(R, a, o);
-  return h('article.asset', { tabindex: '0', role: 'button', 'aria-label': `${a.label} ${a.title || ''}`, onclick: (e) => { if (!e.target.closest('input')) open(); }, onkeydown: (e) => { if (e.key === 'Enter' && e.target.tagName !== 'INPUT') open(); } }, pic,
-    h('div.asset-cap', !o.mine && a.k !== 'fig' ? h('input', { type: 'checkbox', checked: !!a.on, 'aria-label': t('放进素材', 'Add to materials'), title: t('勾上的放进“素材”', 'Ticked ones go to Materials'), onchange: (e) => { a.on = e.target.checked; touch(); } }) : null, h('strong', a.label), h('span', a.title || (a.k === 'eq' ? '' : '')), h('small', o.mine ? '' : pageText(a))), tags.length ? h('div.row.asset-tags', tags) : null);
+  return h('article.asset', { tabindex: '0', role: 'button', 'aria-label': `${a.label} ${a.title || ''}`, onclick: (e) => { if (!e.target.closest('.use')) open(); }, onkeydown: (e) => { if (e.key === 'Enter' && !e.target.closest('.use')) open(); } }, pic,
+    h('div.asset-cap', h('strong', a.label), h('span', a.title || ''), h('small', o.mine ? '' : pageText(a))), tags.length ? h('div.row.asset-tags', tags) : null, o.use?.(a) || null);
 }
 const missName = (m) => (m.k === 'eq' ? t(`公式 (${m.no})`, `Eq. (${m.no})`) : m.k === 'fig' ? t(`图 ${m.no}`, `Fig. ${m.no}`) : t(`表 ${m.no}`, `Table ${m.no}`));
 /** 图、表、公式三个标签页 + 缩略图 */
@@ -140,7 +140,7 @@ export function openAsset(R, a, o) {
         rowsOk(a) ? row(btn(t('复制（能直接粘到 Excel）', 'Copy (pastes into Excel)'), () => copyText(a.rows.map((r) => r.join('\t')).join('\n'))), btn(t('下载 CSV', 'Download CSV'), () => download(`${safe(a.label)}.csv`, csv(a.rows), 'text/csv;charset=utf-8')), btn(t('复制成 LaTeX 表格', 'Copy as a LaTeX table'), () => copyText(csvTable(a.rows, { caption: a.title || '', label: `tab:${safe(a.no).toLowerCase()}` })))) : null);
     }
     if (a.k === 'eq') {
-      const view = h('div.asset-math'); const st = h('div'); const tk = task(`write/split/eq/${a.id}`);
+      const view = h('div.asset-math'); const st = h('div'); const tk = task(`write/lib/eq/${a.id}`);
       const render = async () => { if (!a.tex?.trim()) { fill(view, h('small', t('还没有 LaTeX', 'No LaTeX yet'))); fill(st); return; } const r = await mathml(a.tex).catch((e) => ({ ok: false, err: e.message })); if (r.ok) view.innerHTML = r.html; else fill(view, h('small.bad', t('排不出来：', 'Cannot typeset: ') + r.err)); if (!o.mine) a.extra = extraSymbols(a.tex, a.hint || ""); fill(st, a.texAi && !o.mine ? tag(t('AI 还原的，请和上面的截图逐个符号对一遍', 'Rebuilt by the AI; check it symbol by symbol against the picture'), 'warn') : null, a.extra?.length ? tag(t(`原文里没有：${a.extra.join(' ')}`, `Not in the source: ${a.extra.join(' ')}`), 'bad') : null); };
       const later = debounce(() => { render(); back(); }, 400);
       out.push(h('label.field', h('span', 'LaTeX'), h('textarea.mono', { rows: 3, value: a.tex || '', readOnly: !!o.mine, oninput: (e) => { a.tex = e.target.value; a.texAi = false; touch(); later(); } })), view, h('div.row', st),
@@ -148,7 +148,7 @@ export function openAsset(R, a, o) {
       if (a.hint) out.push(h('details', h('summary', t('PDF 文字层里读到的（AI 依据的就是它）', 'What the PDF text layer holds (the AI works from this)')), h('pre.mono.preview', a.hint)));
       render();
     }
-    if (!o.mine && a.k !== 'fig') out.push(h('label.check', h('input', { type: 'checkbox', checked: !!a.on, onchange: (e) => { a.on = e.target.checked; touch(); back(); } }), h('span', t('放进“素材”（点下面的“把勾选的放进去”时）', 'Add to Materials (with “Add the ticked parts” below)'))));
+    const use = o.use?.(a); if (use) out.push(use);
     return [...out, body];
   }, { wide: true }).then(back);
 }
@@ -191,7 +191,7 @@ function cropTool(R, o, want = null) {
     const add = async () => {
       if (!box) { toast(t('先在页面上框出一块', 'Frame an area on the page first'), 'bad'); return; } const buf = await pdfBytes(it); const r = await cropArea(buf, page, box, kind); const id = uid(); await db.put('blobs', akey(it.id, id), r.blob);
       const no = meta.no.trim() || String((R.assets || []).filter((a) => a.k === kind).length + 1); const lab = kind === 'eq' ? `(${no})` : kind === 'fig' ? t(`图 ${no}`, `Fig. ${no}`) : t(`表 ${no}`, `Table ${no}`);
-      (R.assets ||= []).push({ id, k: kind, no, label: lab, title: meta.title.trim(), page, box, img: true, manual: true, rows: kind === 'tab' ? r.rows : undefined, hint: kind === 'eq' ? r.hint : undefined, on: kind === 'tab' && (r.rows?.length || 0) >= 2, sec: (R.struct?.secs || []).filter((s) => s.page && s.page <= page).at(-1)?.n || 0 });
+      (R.assets ||= []).push({ id, k: kind, no, label: lab, title: meta.title.trim(), page, box, img: true, manual: true, rows: kind === 'tab' ? r.rows : undefined, hint: kind === 'eq' ? r.hint : undefined, sec: (R.struct?.secs || []).filter((s) => s.page && s.page <= page).at(-1)?.n || 0 });
       R.atab = kind; touch(); close(); o.redraw(); toast(t(`已加进来：${lab}`, `Added: ${lab}`), 'good');
     };
     return [row(btn('‹', async () => { if (pdf && page > 1) { page--; await load(); } }, 'icon', { 'aria-label': t('上一页', 'Previous page') }), label, btn('›', async () => { if (pdf && page < pdf.numPages) { page++; await load(); } }, 'icon', { 'aria-label': t('下一页', 'Next page') }), h('span.grow'), kinds),
@@ -199,14 +199,8 @@ function cropTool(R, o, want = null) {
       h('div.row.end', btn(t('加进来', 'Add it'), add, 'main'))];
   }, { wide: true }).then(() => pdf?.destroy());
 }
-/** 勾选的表格（CSV）和公式（LaTeX）放进素材 */
-export function assetsToMats(w, R) {
-  let k = 0;
-  for (const a of (R.assets || []).filter((x) => x.on && x.k !== 'fig')) {
-    const text = a.k === 'tab' ? (rowsOk(a) ? a.rows.map((r) => r.join(', ')).join('\n') : '') : a.tex ? `$$\n${a.tex}\n$$` : ''; if (!text) continue;
-    const title = `${clip(R.name, 30)} ${a.label}${a.title ? ` ${clip(a.title, 40)}` : ''}`; if (w.mats.some((m) => m.title === title)) continue;
-    w.mats.push({ id: uid(), kind: a.k === 'tab' ? 'data' : 'note', title, text: `${text}\n\n（${R.name}${t(`，第 ${a.page} 页`, `, p. ${a.page}`)}${a.texAi ? t('；LaTeX 是 AI 还原的，用前请核对', '; LaTeX rebuilt by AI, check before use') : ''}）`, date: today(), from: `${t('拆文章', 'Take apart')} · ${R.name}`, ai: !!a.texAi });
-    k++;
-  }
-  return k;
+/** 表格（CSV）、公式（LaTeX）放进素材时的样子。图没有文字；表没有文字层、公式还没还原成 LaTeX 时也放不了，返回 null */
+export function assetMat(R, a) {
+  const text = a.k === 'tab' ? (rowsOk(a) ? a.rows.map((r) => r.join(', ')).join('\n') : '') : a.k === 'eq' && a.tex ? `$$\n${a.tex}\n$$` : ''; if (!text) return null;
+  return { kind: a.k === 'tab' ? 'data' : 'note', title: `${clip(R.name, 30)} ${a.label}${a.title ? ` ${clip(a.title, 40)}` : ''}`, text: `${text}\n\n（${R.name}${t(`，第 ${a.page} 页`, `, p. ${a.page}`)}${a.texAi ? t('；LaTeX 是 AI 还原的，用前请核对', '; LaTeX rebuilt by AI, check before use') : ''}）`, ai: !!a.texAi };
 }

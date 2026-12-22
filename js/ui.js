@@ -16,4 +16,7 @@ export const check = (label, checked, onchange) => h('label.check', h('input', {
 export const go = (route) => { location.hash = '#/' + route; };
 export const goBtn = (label, route, cls = '') => btn(label, () => go(route), cls);
 export const refresh = () => emit('render');
+/** 页面里的小标签写进网址：别处能直接链到它，刷新也不会跳回第一个。不产生新的历史记录 */
+export const subOf = (rest, ids, cur) => (ids.includes(rest?.[0]) ? rest[0] : cur);
+export const setSub = (path) => history.replaceState(null, '', '#/' + path);
 export function area(value, oninput, props = {}) { return h('textarea', { rows: 3, ...props, value: value || '', oninput: (e) => oninput(e.target.value) }); }

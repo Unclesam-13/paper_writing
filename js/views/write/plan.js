@@ -3,13 +3,15 @@ import { h, t, fill, uid, toast, clip, explainIn, ask, stamp, download } from '.
 import { S, doc, touch, setText, file, secName, bib, pickInput } from '../../store.js';
 import { chat, askItems, parseItems, one, arr, pool } from '../../ai.js';
 import { similar } from '../../bib.js';
-import { sectionParas, toFile, countWords } from '../../latex.js';
-import { head, btn, row, tag, task, seg, area, field, empty, goBtn } from '../../ui.js';
+import { sectionParas, toFile } from '../../latex.js';
+import { head, btn, row, tag, task, seg, area, field, empty, goBtn, subOf, setSub } from '../../ui.js';
 import { brief, paperLang } from '../../context.js';
-import { addPdf, pagesOf, itemName } from '../../pdf.js';
+import { addPdf, itemName } from '../../pdf.js';
 import { KIND_OF, KINDS } from '../../templates.js';
 import { snapshot } from '../../track.js';
 import { editList } from '../../edits.js';
+import { takeApart, addModel, isModel, SETS } from './take.js';
+import { fromPaper } from './use.js';
 import { W, noPaper, ideaText, matText, isMd, pointLines, secWords, roleName, aiTag, srcLink, rewritePara, freshKey } from './common.js';
 
 // ---------- 构思 ----------
@@ -53,9 +55,10 @@ export async function idea(el) {
 // ---------- 大纲 ----------
 let part = 'outline';
 const lines = (v) => arr(v).flatMap((x) => String(x).split('\n')).map((x) => x.replace(/^[-*•\d.)\s]+/, '').trim()).filter(Boolean);
-export async function outline(el) {
-  if (!S.p) { noPaper(el); return; } const w = W(); const tk = task('write/outline'); const box = h('div');
-  const tabs = seg([['model', t('范文结构', 'Model papers')], ['outline', t('段落提纲', 'Outline')], ['evidence', t('证据地图', 'Evidence map')], ['budget', t('篇幅预算', 'Length budget')]], part, (v) => { part = v; draw(); }, t('大纲', 'Outline'));
+const PART_IDS = ['model', 'outline', 'evidence', 'budget'];
+export async function outline(el, rest) {
+  if (!S.p) { noPaper(el); return; } part = subOf(rest, PART_IDS, part); const w = W(); const tk = task('write/outline'); const box = h('div');
+  const tabs = seg([['model', t('范文结构', 'Model papers')], ['outline', t('段落提纲', 'Outline')], ['evidence', t('证据地图', 'Evidence map')], ['budget', t('篇幅预算', 'Length budget')]], part, (v) => { part = v; setSub(`write/outline/${v}`); draw(); }, t('大纲', 'Outline'));
   const draw = () => fill(box, { model: modelPart, outline: outlinePart, evidence: evidencePart, budget: budgetPart }[part](w, tk, draw));
   fill(el, head(t('大纲', 'Outline'), t('先定结构：参考目标期刊的范文，排好章节和每段要说的一句话，再写进稿件当骨架。', 'Settle the structure first: follow model papers from the target venue, give each paragraph one point, then write it into the manuscript as a skeleton.')), tabs, tk.el, box); draw();
 }
@@ -68,22 +71,24 @@ export function shares(pages, heads) {
   return pos.map((p, i) => { if (p < 0) return null; const nx = pos.slice(i + 1).find((x) => x > p) ?? end; return Math.max(0, Math.round(((nx - p) / Math.max(1, end - first)) * 100)); });
 }
 function modelPart(w, tk, redraw) {
-  const pdfs = S.p.lib.filter((x) => x.type === 'pdf' && !x.scanned); const on = new Set(w.model?.ids || []);
+  // 章节结构存在每篇论文自己的页面里；勾上就当范文，没拆过结构的先拆一次
+  const pdfs = S.p.lib.filter((x) => x.type === 'pdf' && !x.scanned); const M = (w.model ||= { ids: [], papers: [] }); M.ids ||= []; M.papers ||= []; const on = new Set(M.ids); const waiting = pdfs.filter((x) => on.has(x.id) && !isModel(w, { item: x.id, name: itemName(x) }));
+  const pick = (x, yes) => {
+    if (yes) { on.add(x.id); M.ids = [...on]; const R = w.takes[x.id]; const off = M.off?.[x.id]; if (R?.struct) addModel(w, R); else if (off) M.papers.push(off); }
+    else { on.delete(x.id); M.ids = [...on]; const p = isModel(w, { item: x.id, name: itemName(x) }); if (p) { M.papers = M.papers.filter((y) => y !== p); if (!p.item) (M.off ||= {})[x.id] = p; } } // 旧版本单独拆的范文，取消勾选时留一份，重新勾上还在
+    touch(); redraw();
+  };
   const run = () => tk.run(t('正在拆范文的结构…', 'Reading the model papers…'), async ({ signal, say }) => {
-    const its = pdfs.filter((x) => on.has(x.id)); if (!its.length) throw new Error(t('先勾选两三篇目标期刊上的范文', 'Tick two or three model papers first')); let n = 0;
-    const papers = await pool(its, 2, async (it) => { const pages = await pagesOf(it); const text = pages.map((p, i) => `[page ${i + 1}]\n${p}`).join('\n\n').slice(0, 60000);
-      const r = await chat({ task: t('拆范文结构', 'Analyse model papers'), signal, system: `Task: describe how this published paper is organised, so another author can follow the same structure. List its sections and subsections in order, copying each heading exactly as printed. For each, say in one short sentence what it does for the argument. Then describe step by step how the introduction is built. Write descriptions in ${explainIn()}.\nReturn: <s level="1|2"><head>heading, verbatim</head><role>what it does</role><paras>about how many paragraphs</paras></s> blocks, then <moves>the steps of the introduction, one per line</moves>`, user: text });
-      const secs = parseItems(r, 's').filter((x) => x.head); const sh = shares(pages, secs.map((x) => x.head)); say(t(`已看完 ${++n} / ${its.length} 篇`, `${n} of ${its.length} done`));
-      return { name: itemName(it), words: countWords(pages.join(' ')), secs: secs.map((x, i) => ({ head: x.head, level: Number(x.level) || 1, role: x.role || '', paras: Number(String(x.paras).match(/\d+/)?.[0]) || 0, share: sh[i], found: sh[i] !== null })), moves: lines(one(r, 'moves')?.text || '') }; });
-    w.model = { at: stamp(), ids: [...on], papers }; touch(); redraw();
+    let n = 0; const bad = []; await pool(waiting, 2, async (it) => { try { const R = await takeApart(w, it, SETS.how, { signal, say: () => {} }); if (!R.struct) throw new Error(R.fails?.[0]?.msg || t('没认出章节', 'No sections found')); addModel(w, R); } catch (e) { if (e.name === 'AbortError' || signal.aborted) throw e; bad.push(`${clip(itemName(it), 30)}：${e.message}`); } say(t(`已看完 ${++n} / ${waiting.length} 篇`, `${n} of ${waiting.length} done`)); });
+    touch(); redraw(); if (bad.length) throw new Error(t('没拆成：', 'Failed: ') + bad.join('；'));
   });
   const typical = () => { const g = new Map(); for (const p of w.model.papers) for (const s of p.secs.filter((x) => x.level === 1 && x.share !== null)) { const k = KIND_OF(s.head); if (!g.has(k)) g.set(k, []); g.get(k).push(s.share); } return [...g].map(([k, v]) => [k, Math.round(v.reduce((a, b) => a + b, 0) / v.length), v.length]); };
   const NAMES = { intro: t('引言', 'Introduction'), related: t('相关工作 / 背景', 'Related work'), method: t('方法', 'Method'), experiment: t('实验设置', 'Experiments'), results: t('结果', 'Results'), discussion: t('讨论', 'Discussion'), conclusion: t('结论', 'Conclusion'), abstract: t('摘要', 'Abstract'), other: t('其他', 'Other') };
-  return [h('p.note', t('导入两三篇目标期刊近两年的论文，AI 会列出它们的章节、每节的作用和篇幅比例。标题会回到 PDF 里核对，找不到的不算篇幅。', 'Import two or three recent papers from the target venue. The AI lists their sections, what each does and how long it is. Headings are checked against the PDF; those not found get no length.')),
-    pdfs.length ? h('div.checks', pdfs.map((x) => h('label.check', h('input', { type: 'checkbox', checked: on.has(x.id), onchange: (e) => { if (e.target.checked) on.add(x.id); else on.delete(x.id); } }), h('span', clip(itemName(x), 50))))) : h('p.note', t('资料库里还没有 PDF。', 'No PDFs in the library yet.')),
-    row(btn(t('导入范文 PDF', 'Import model PDFs'), () => pickInput({ accept: '.pdf', onFiles: (fs) => tk.run(t('正在读取 PDF…', 'Reading PDFs…'), async ({ say }) => { for (const f of fs) { const it = await addPdf(f, (a, b) => say(`${clip(f.name, 30)} ${a}/${b}`)); on.add(it.id); w.model = { ...(w.model || { papers: [] }), ids: [...on] }; } touch(); redraw(); }) })), btn(t('拆结构', 'Analyse'), run, 'main')),
+  return [h('p.note', t('勾两三篇目标期刊近两年的论文当范文，排大纲、分篇幅时会参考它们。每篇的详细拆解在“论文库”里它自己的页面上。', 'Tick two or three recent papers from the target venue as models; outlining and length budgets follow them. The full breakdown of each is on its own page in the Library.')),
+    pdfs.length ? h('div.checks', pdfs.map((x) => h('label.check', h('input', { type: 'checkbox', checked: on.has(x.id), onchange: (e) => pick(x, e.target.checked) }), h('span', clip(itemName(x), 50))))) : h('p.note', t('论文库里还没有 PDF。', 'No PDFs in the library yet.')),
+    row(btn(t('导入范文 PDF', 'Import model PDFs'), () => pickInput({ accept: '.pdf', onFiles: (fs) => tk.run(t('正在读取 PDF…', 'Reading PDFs…'), async ({ say }) => { for (const f of fs) { const it = await addPdf(f, (a, b) => say(`${clip(f.name, 30)} ${a}/${b}`)); if (!it.scanned) on.add(it.id); M.ids = [...on]; if (w.takes[it.id]?.struct) addModel(w, w.takes[it.id]); } touch(); redraw(); }) })), waiting.length ? btn(t(`拆这 ${waiting.length} 篇的结构`, `Analyse ${waiting.length} paper(s)`), run, 'main') : null),
     w.model?.papers?.length ? [h('h3', t('典型篇幅', 'Typical proportions')), h('div.scroll', h('table', h('thead', h('tr', h('th', t('部分', 'Part')), h('th', t('平均占比', 'Mean share')), h('th', t('几篇里有', 'In papers')))), h('tbody', typical().sort((a, b) => b[1] - a[1]).map(([k, v, n]) => h('tr', h('td', NAMES[k]), h('td.num', `${v}%`), h('td.num', n)))))),
-      w.model.papers.map((p) => h('details', h('summary', `${p.name} · ${t(`约 ${p.words} 词`, `about ${p.words} words`)}`), h('ul.list', p.secs.map((s) => h('li', { style: { 'padding-left': s.level > 1 ? '18px' : '0' } }, h('div.fill', h('strong', s.head), s.generic ? h('small', `（${s.generic}）`) : null, ' ', s.found ? h('small', s.share !== null && s.share !== undefined ? `${s.share}%` : '') : tag(t('PDF 里没找到这个标题', 'Heading not found in the PDF'), 'warn'), h('div', h('small', s.role)),
+      w.model.papers.map((p) => h('details', h('summary', `${p.name} · ${t(`约 ${p.words} 词`, `about ${p.words} words`)}`), fromPaper({ item: p.item, name: p.name, from: p.name, tab: 'how' }), h('ul.list', p.secs.map((s) => h('li', { style: { 'padding-left': s.level > 1 ? '18px' : '0' } }, h('div.fill', h('strong', s.head), s.generic ? h('small', `（${s.generic}）`) : null, ' ', s.found ? h('small', s.share !== null && s.share !== undefined ? `${s.share}%` : '') : tag(t('PDF 里没找到这个标题', 'Heading not found in the PDF'), 'warn'), h('div', h('small', s.role)),
         s.plist?.length ? h('ol.plist', s.plist.map((q) => h('li', q.role ? tag(roleName(q.role), 'info') : null, ' ', h('small', q.point), q.ev ? h('small', ` · ${q.ev}`) : null, q.how ? h('div', h('small.why', t('怎么写：', 'How: ') + q.how)) : null))) : null)))), p.moves.length ? [h('h4', t('引言的写法', 'How the introduction is built')), h('ol', p.moves.map((m) => h('li', m)))] : null))] : null];
 }
 
@@ -104,7 +109,7 @@ function outlinePart(w, tk, redraw) {
     if (ps.length) { x.paras = ps.filter((p) => p.point).map((p) => ({ id: uid(), point: p.point, ev: p.ev ? [`need:${p.ev}`] : [] })); touch(); redraw(); }
   });
   const back = w.outlineOld && btn(t(`退回原来的大纲（${w.outlineOld.at}）`, `Restore the previous outline (${w.outlineOld.at})`), async () => { if (!(await ask(t('退回原来的大纲？', 'Restore the previous outline?'), t('现在的大纲和原来的对调：之后还能再点一次换回来。', 'The current and previous outlines swap places; click again to swap back.'), t('退回', 'Restore')))) return; const cur = w.outline; w.outline = w.outlineOld.outline; w.outlineOld = cur?.items?.length ? { at: stamp(), outline: cur } : null; touch(); redraw(); }, 'quiet');
-  if (!o) return [empty(t('还没有大纲。AI 会按目标期刊、构思和素材排出章节，每节再细到段落。也可以从稿件现有的章节开始，或者让 AI 把已经写好的草稿拆成反向大纲。', 'No outline yet. The AI can draft sections from the target venue, your idea and materials, down to paragraphs. Or start from the sections in the manuscript, or let the AI take your draft apart into a reverse outline.'), btn(t('生成大纲', 'Draft an outline'), gen, 'main'), btn(t('用稿件现有的章节', 'Use the current sections'), fromDoc), goBtn(t('拆已有的稿件（反向大纲）', 'Take the draft apart'), 'write/split'), back)];
+  if (!o) return [empty(t('还没有大纲。AI 会按目标期刊、构思和素材排出章节，每节再细到段落。也可以从稿件现有的章节开始，或者在“草稿体检”里把写好的草稿整理成反向大纲。', 'No outline yet. The AI can draft sections from the target venue, your idea and materials, down to paragraphs. Or start from the sections in the manuscript, or recover a reverse outline from your draft under Draft check.'), btn(t('生成大纲', 'Draft an outline'), gen, 'main'), btn(t('用稿件现有的章节', 'Use the current sections'), fromDoc), goBtn(t('从已有的草稿整理（草稿体检）', 'Recover it from the draft (Draft check)'), 'write/check'), back)];
   let drag = null; const move = (list, a, b) => { if (b < 0 || b >= list.length || a === b) return; list.splice(b, 0, list.splice(a, 1)[0]); touch(); redraw(); };
   const dnd = (list, i, kind) => ({ draggable: 'true', ondragstart: (e) => { if (/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target.tagName)) { e.preventDefault(); return; } drag = { list, i, kind }; e.dataTransfer.effectAllowed = 'move'; e.stopPropagation(); }, ondragover: (e) => { if (drag?.kind === kind) { e.preventDefault(); e.stopPropagation(); } }, ondrop: (e) => { if (drag?.kind !== kind) return; e.preventDefault(); e.stopPropagation(); if (drag.list === list) move(list, drag.i, i); else { list.splice(i, 0, drag.list.splice(drag.i, 1)[0]); touch(); redraw(); } drag = null; } });
   // 一段：要点；从稿件拆出来的段还能跳回原文，改了要点可以让 AI 按新要点改写
@@ -121,7 +126,7 @@ function outlinePart(w, tk, redraw) {
     h('ol.ol-paras', x.paras.map((p, k) => paraLi(x, p, k))),
     row(btn(t('加一段', 'Add a paragraph'), () => { x.paras.push({ id: uid(), point: '', ev: [] }); touch(); redraw(); }, 'quiet'), btn(t('让 AI 细化成段落', 'Detail into paragraphs'), () => refine(x), 'quiet')));
   return [row(btn(t('写进稿件当骨架', 'Write into the manuscript'), () => writeOutline(w), 'main'), btn(t('加一节', 'Add a section'), () => { o.items.push({ id: uid(), title: t('新章节', 'New section'), level: 1, goal: '', share: 0, paras: [] }); touch(); redraw(); }), btn(t('重新生成', 'Regenerate'), gen), btn(t('导出提纲', 'Export'), () => download(`outline_${S.p.name}.md`, o.items.map((x) => `${x.level > 1 ? '###' : '##'} ${x.title}\n\n${x.goal ? `> ${x.goal}\n\n` : ''}${x.paras.map((p, k) => `${k + 1}. ${p.point}`).join('\n')}`).join('\n\n'))), back, h('small', t('拖动或用 ↑↓ 调顺序', 'Drag or use ↑↓ to reorder'))),
-    o.from === 'split' ? h('p.note', t('这份大纲是从稿件拆出来的：每段都能点“原文”跳回去；把要点改成你想要的说法，再点“按要点改写这段”，AI 改的那段会先进“修改”队列。', 'This outline was taken from the draft: click “Source” to see each paragraph; change a point and click “Rewrite to this point”, and the rewrite waits in the edit queue.')) : o.from === 'skeleton' ? h('p.note', t(`这份大纲是“${o.model || ''}”的空骨架：每段写的是这种段怎么写，内容要换成你自己的。`, `This outline is the skeleton of “${o.model || ''}”: each point says how to write such a paragraph; replace it with your own content.`)) : null,
+    o.from === 'split' ? h('p.note', t('这份大纲是从稿件拆出来的：每段都能点“原文”跳回去；把要点改成你想要的说法，再点“按要点改写这段”，AI 改的那段会先进“修改”队列。', 'This outline was taken from the draft: click “Source” to see each paragraph; change a point and click “Rewrite to this point”, and the rewrite waits in the edit queue.')) : o.from === 'skeleton' ? h('p.note', t(`这份大纲是“${o.model || ''}”的空骨架：每段写的是这种段怎么写，内容要换成你自己的。`, `This outline is the skeleton of “${o.model || ''}”: each point says how to write such a paragraph; replace it with your own content.`), ' ', fromPaper({ item: o.item, name: o.model, from: o.model, tab: 'how' })) : null,
     h('div.cards', o.items.map(card))];
 }
 /** 把大纲写进稿件：缺的章节插到合适的位置，空章节下面写上段落要点（注释，不会出现在 PDF 里） */
@@ -167,7 +172,7 @@ function budgetPart(w, tk, redraw) {
   if (!items.length) return [empty(t('还没有章节', 'No sections yet'))];
   const B = w.budget; B.share ||= {}; const total = Number(B.total) || 0; const shareOf = (x) => Number(B.share[x.id] ?? x.share ?? 0) || 0; const sum = items.reduce((a, x) => a + shareOf(x), 0);
   const even = () => { for (const x of items) B.share[x.id] = Math.round(100 / items.length); touch(); redraw(); };
-  const fromModel = () => { const g = new Map(); for (const p of w.model?.papers || []) for (const s of p.secs.filter((y) => y.level === 1 && y.share !== null)) { const k = KIND_OF(s.head); g.set(k, [...(g.get(k) || []), s.share]); } if (!g.size) { toast(t('先在“范文结构”里拆几篇范文', 'Analyse some model papers first'), 'bad'); return; } for (const x of items) { const v = g.get(KIND_OF(x.title)); B.share[x.id] = v ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : 5; } touch(); redraw(); };
+  const fromModel = () => { const g = new Map(); for (const p of w.model?.papers || []) for (const s of p.secs.filter((y) => y.level === 1 && y.share !== null)) { const k = KIND_OF(s.head); g.set(k, [...(g.get(k) || []), s.share]); } if (!g.size) { toast(t('先在“范文结构”里勾几篇范文', 'Tick some model papers first'), 'bad'); return; } for (const x of items) { const v = g.get(KIND_OF(x.title)); B.share[x.id] = v ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : 5; } touch(); redraw(); };
   const actual = (x) => { const s = d.sections.find((y) => !y.abstract && y.level <= 1 && similar(y.title, x.title) >= 0.8); return s ? secWords(s) : 0; };
   return [h('div.two', h('label.field', h('span', t('全文目标字数（正文，不含参考文献）', 'Target length (body words)')), h('input', { type: 'number', min: 0, step: 500, value: B.total || '', placeholder: t('比如 8000', 'for example 8000'), onchange: (e) => { B.total = Number(e.target.value) || 0; touch(); redraw(); } }), h('small', t('看期刊的作者指南；没写的话，拆几篇范文看看大概多长。', 'Check the author guidelines, or see how long the model papers are.')))),
     row(btn(t('按范文比例分', 'Split like the model papers'), fromModel), btn(t('平均分', 'Split evenly'), even), sum && sum !== 100 ? h('small', { style: { color: 'var(--amber)' } }, t(`各节比例加起来是 ${sum}%`, `Shares add up to ${sum}%`)) : null),

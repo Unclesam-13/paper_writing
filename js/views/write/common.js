@@ -14,7 +14,8 @@ import { KIND_OF } from '../../templates.js';
 export function W() {
   const w = (S.p.w ||= {});
   w.idea ||= {}; w.idea.card ||= {}; w.idea.asks ||= []; w.idea.contribs ||= []; w.idea.hist ||= [];
-  w.mats ||= []; w.notes ||= {}; w.gaps ||= []; w.sec ||= {}; w.days ||= {}; w.snaps ||= []; w.bi ||= {}; w.symbols ||= {}; w.terms ||= []; w.budget ||= {};
+  w.mats ||= []; w.notes ||= {}; w.gaps ||= []; w.sec ||= {}; w.days ||= {}; w.snaps ||= []; w.bi ||= {}; w.symbols ||= {}; w.terms ||= []; w.budget ||= {}; w.takes ||= {};
+  const old = w.split?.res?.other; if (old) { if (old.item && !w.takes[old.item]) w.takes[old.item] = old; delete w.split.res.other; } // 以前只存最近拆的一篇，现在每篇各存各的
   return w;
 }
 export const noPaper = (el) => fill(el, empty(t('先新建一篇论文，或者打开已有的稿件。', 'Start a new paper or open an existing manuscript first.'), goBtn(t('新建论文', 'New paper'), 'write/new', 'main'), goBtn(t('打开稿件', 'Open a manuscript'), 'home/overview')));

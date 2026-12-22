@@ -85,7 +85,7 @@ import * as RD from '../js/readers.js';
 import { makeDocx, mathText } from '../js/docx.js';
 import { task as jobTask, running } from '../js/jobs.js';
 import { W, insertInto, pointLines, paraKey, rewritePara, freshKey } from '../js/views/write/common.js';
-import { refsAt, parseAuthors, sameTitle, pageChunks } from '../js/views/write/split.js';
+import { refsAt, parseAuthors, sameTitle, pageChunks } from '../js/views/write/take.js';
 import { chat } from '../js/ai.js';
 import { extractPdf, toLines } from '../js/figx.js';
 import { tabularRows, srcAssets, assetIssues } from '../js/views/write/assets.js';
@@ -295,6 +295,63 @@ import { sleep } from '../js/core.js';
     const m = await RD.unzip(new Blob([u])); eq(new TextDecoder().decode(m.get('a.txt')), '正文'.repeat(500)); eq(new TextDecoder().decode(m.get('b.txt')), 'plain');
   });
   back(localStorage, 'pw.key', old[0]); back(localStorage, 'pw.oaKey', old[1]); back(sessionStorage, 'pw.key', old[2]); if (keep) localStorage.setItem('pw.last', keep);
+}
+
+
+// ---------- 起草 · 论文库：一篇论文一个页面 ----------
+import { takeApart, partsOf, isModel, SETS, ALL } from '../js/views/write/take.js';
+import { useBox, fromPaper } from '../js/views/write/use.js';
+import { runMine, applyMine } from '../js/views/write/check.js';
+import { assetMat } from '../js/views/write/assets.js';
+import { addPdf, dropItem } from '../js/pdf.js';
+import writeView from '../js/views/write.js';
+{
+  const oldFetch = window.fetch; const oldAi = localStorage.getItem('pw.ai'); const keep2 = localStorage.getItem('pw.last'); const mock = await import('./mock-ai.js'); const ctx = { signal: new AbortController().signal, say: () => {} };
+  const pdf = (n, make) => new File([make()], n, { type: 'application/pdf' }); const press = async (el, txt) => { const b = [...el.querySelectorAll('button')].find((x) => x.textContent.includes(txt)); yes(b, `没有按钮 ${txt}：${el.textContent}`); b.click(); await new Promise((r) => setTimeout(r, 20)); };
+  await ST.createProject('lib-test', [{ path: 'main.tex', text: '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nArrays are used widely in radar and sonar systems today.\n\n\\section{Method}\nWe estimate the angle $\\theta$ with a small network trained on few labels.\n\\end{document}\n' }]);
+  const a = await addPdf(pdf('a.pdf', makeTestPdf)); const b = await addPdf(pdf('b.pdf', makeBelowPdf)); a.scanned = false; b.scanned = false;
+  await test('论文库：以前只存一篇的结果会搬到那一篇名下，已有的新结果不会被旧的盖掉', () => {
+    const p = ST.S.p; p.w.split = { mode: 'other', item: 'x1', res: { other: { mode: 'other', item: 'x1', name: 'Old', one: { text: 'old' }, sel: [1] }, mine: { mode: 'mine', sel: [] } } }; const w = W(); eq([w.takes.x1.one.text, w.split.res.other, !!w.split.res.mine], ['old', undefined, true]);
+    w.takes.x1.one.text = 'new'; w.split.res.other = { item: 'x1', one: { text: 'older' } }; eq(W().takes.x1.one.text, 'new'); delete w.takes.x1; delete w.split;
+  });
+  await test('论文库：只拆图表公式不调用 AI；拆第二篇不影响第一篇', async () => {
+    const w = W(); const n = mock.calls.length; await takeApart(w, a, SETS.figs, ctx, { local: true }); eq(mock.calls.length, n); const ids = w.takes[a.id].assets.map((x) => x.id); yes(ids.length >= 5, String(ids.length)); eq(partsOf(w, a), { overview: false, figs: true, how: false, terms: false, refs: false });
+    await takeApart(w, b, SETS.figs, ctx, { local: true }); eq(w.takes[a.id].assets.map((x) => x.id), ids); yes(w.takes[b.id].assets.length > 0);
+    await takeApart(w, a, SETS.figs, ctx, { local: true }); eq(w.takes[a.id].assets.map((x) => x.id), ids); for (const x of w.takes[a.id].assets) yes(await DB.get('blobs', `${ST.S.p.id}/asset/${a.id}/${x.id}`), x.label);
+  });
+  await test('论文库：笔记只填空着的格；自己写的、原话对不上的都不动；重拆也一样', async () => {
+    const w = W(); w.notes[a.id] = { problem: '我自己写的', relation: '和我有关' }; await takeApart(w, a, ALL, ctx); const c = w.notes[a.id]; const R = w.takes[a.id];
+    eq([c.one, c.problem, c.limit, c.relation], ['误差减半。', '我自己写的', undefined, '和我有关']); eq(R.card.limit.ok, false); eq(partsOf(w, a), { overview: true, figs: true, how: true, terms: true, refs: true }); eq(R.fails, []);
+    c.one = '我改过的一句'; await takeApart(w, a, SETS.overview, ctx); eq(w.notes[a.id].one, '我改过的一句'); eq(w.notes[b.id], undefined); yes(R.struct.secs.length === 2 && R.assets.length >= 5);
+  });
+  await test('论文库：某一步没成，其他部分照样留下，重试只跑那一步', async () => {
+    const w = W(); window.__mockFail = "list the entries of this paper's reference list"; try { await takeApart(w, b, ALL, ctx); } finally { window.__mockFail = null; } const R = w.takes[b.id]; eq(R.fails.map((x) => x.id), ['refs']); yes(R.one && R.struct && R.assets && !R.refs);
+    const n = mock.calls.length; await takeApart(w, b, R.sel, ctx, { only: R.fails.map((x) => x.id) }); eq(mock.calls.length, n + 1); eq(R.fails, []); eq(R.refs.length, 2);
+  });
+  await test('用到我的稿子：只放点了的那一条，带来源，能撤回；重拆后标记还在；改过的撤回前先问', async () => {
+    const w = W(); const R = w.takes[a.id]; eq(w.mats.length, 0); const tab = R.assets.find((x) => x.k === 'tab'); const u = { key: `${a.id}/a/${tab.id}`, item: a.id, name: R.name, tab: 'figs', page: tab.page, mat: () => assetMat(R, tab) };
+    let el = useBox(w, u, ['mat']); await press(el, '用到：素材'); eq(w.mats.length, 1); eq([w.mats[0].kind, w.mats[0].item, w.mats[0].page], ['data', a.id, tab.page]); yes(el.textContent.includes('已用到：素材'), el.textContent); eq(fromPaper(w.mats[0]).getAttribute('href'), `#/write/lib/${a.id}/figs`);
+    await takeApart(w, a, SETS.figs, ctx, { local: true }); yes(useBox(w, u, ['mat']).textContent.includes('已用到：素材')); eq(w.mats.length, 1);
+    w.mats[0].text += ' 改过'; await press(el, '撤回'); eq(w.mats.length, 1); document.querySelector('dialog').close(); await new Promise((r) => setTimeout(r, 20)); eq(w.mats.length, 1); w.mats[0].text = assetMat(R, tab).text; await press(el, '撤回'); eq(w.mats.length, 0);
+    const v = { key: `${a.id}/n/limit`, item: a.id, name: R.name, tab: 'overview', page: 1, mat: () => ({ kind: 'note', title: 't', text: '只做了仿真。\n\n（A，第 1 页）' }) }; w.idea.card.gap = '我写的缺口'; el = useBox(w, v, ['mat', 'intro']); await press(el, '用到我的稿子'); await press(el, '引言'); eq(w.intro.gap, '我写的缺口\n只做了仿真。（A，第 1 页）'); eq(w.idea.card.gap, '我写的缺口'); await press(el, '撤回'); eq(w.intro.gap, '我写的缺口');
+    const m = { key: `${a.id}/how`, item: a.id, name: R.name, tab: 'how', take: R }; el = useBox(w, m, ['model', 'skel']); await press(el, '用到我的稿子'); await press(el, '范文'); yes(isModel(w, R)); await press(el, '大纲骨架'); eq([w.outline.from, w.outline.item, w.outline.items.length], ['skeleton', a.id, 2]);
+  });
+  await test('论文库：页面上的每个“用到”按钮点了都有效，空格子不给按钮，删空以后按钮也收起', async () => {
+    const w = W(); w.mats = []; w.notes[a.id] = {}; await takeApart(w, a, SETS.overview, ctx); w.notes[a.id].method = ''; const lib = writeView.tabs.find((x) => x.id === 'lib'); const el = document.createElement('div'); document.body.append(el); await lib.render(el, [a.id, 'overview']);
+    const bs = [...el.querySelectorAll('.use button')].filter((x) => x.textContent === '用到：素材'); yes(bs.length >= 4, String(bs.length)); for (const x of bs) x.click(); await new Promise((r) => setTimeout(r, 30)); eq(w.mats.length, bs.length); for (const m of w.mats) yes(m.title && m.text && m.item === a.id && fromPaper(m).href, JSON.stringify(m));
+    const box = (n) => el.querySelector(`textarea[aria-label="${n}"]`); eq(box('方法').closest('article').querySelectorAll('.use button').length, 0); const g = box('方法'); g.value = '我补的'; g.dispatchEvent(new Event('input')); eq(g.closest('article').querySelector('.use button').textContent, '用到：素材'); g.closest('article').querySelector('.use button').click(); await new Promise((r) => setTimeout(r, 20)); eq([w.mats.at(-1).ai, w.mats[0].ai], [false, true]); el.remove(); w.mats = [];
+  });
+  await test('论文库：移除 PDF 以后，拆出来的文字和笔记还在', async () => { const w = W(); await dropItem(b); yes(w.takes[b.id].one && w.notes[b.id].one); eq((await DB.keys('blobs')).filter((k) => k.includes(b.id)), []); });
+  await test('草稿体检：每一块单独放，没点的不会进别的栏目', async () => {
+    const w = W(); w.mats = []; w.outlineOld = null; const before = w.outline; const R = await runMine(w, new Set([1, 2, 3, 4, 5, 6, 8, 9, 12, 13, 15]), ctx); const draw = () => {}; eq([w.idea.one, w.mats.length, w.outline === before], [undefined, 0, true]);
+    await applyMine(w, R, [8], draw); eq([w.mats.length, w.idea.one, w.outline === before], [1, undefined, true]); yes(R.done[8] && !R.done[1]); await applyMine(w, R, [8], draw); eq(w.mats.length, 1); await applyMine(w, R, [1], draw); eq(w.idea.one, 'We estimate directions with half the labels.');
+  });
+  await test('左栏：每一页都归在三组里，旧地址还能打开，每页都画得出来', async () => {
+    eq(writeView.tabs.map((x) => x.group || ''), ['', 'read', 'mine', 'mine', 'mine', 'mine', 'mine', 'check', 'check', 'check', 'check']); for (const k of ['split', 'reading']) yes(writeView.tabs.some((x) => x.id === writeView.alias[k]), k);
+    for (const x of writeView.tabs) { const el = document.createElement('div'); await x.render(el, []); yes(el.querySelector('h2'), x.id); } const lib = writeView.tabs.find((x) => x.id === 'lib'); for (const k of [...Object.keys(SETS), 'nope']) for (const id of [a.id, b.id]) { const el = document.createElement('div'); await lib.render(el, [id, k]); yes(el.querySelector('.tabs.sub a[aria-selected=true]'), `${id} ${k}`); }
+    for (const k of ['find', 'compare']) { const el = document.createElement('div'); await lib.render(el, [k]); yes(el.textContent.length > 60, k); }
+  });
+  window.fetch = oldFetch; if (oldAi === null) localStorage.removeItem('pw.ai'); else localStorage.setItem('pw.ai', oldAi); await ST.removeProject(ST.S.p.id); if (keep2) localStorage.setItem('pw.last', keep2);
 }
 
 document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`; window.__tests = { pass, fail };

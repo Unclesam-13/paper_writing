@@ -1,23 +1,23 @@
-// 起草 · 读文献：批量检索、导入 Zotero、阅读笔记卡、对比表、相关工作分组、研究空白
+// 起草 · 论文库里的“找新文献”（批量检索、导入 Zotero）和“放在一起比”（对比表、相关工作分组、研究空白）
 import { h, t, fill, uid, toast, clip, explainIn, stamp, download, extName, copyText } from '../../core.js';
 import { S, bib, bibFiles, touch, setText, pickInput, file, addTextFile } from '../../store.js';
-import { chat, askItems, parseItems, one, pool } from '../../ai.js';
+import { chat, askItems, pool } from '../../ai.js';
 import { search, oaSearch } from '../../litapi.js';
 import { parseBib, makeKey, toBibtex, similar, authorLine } from '../../bib.js';
 import { parseRis, parseCsl, csvTable } from '../../readers.js';
 import { pagesOf, retrieve, verifyQuote, itemName } from '../../pdf.js';
 import { addToBib } from '../refs.js';
-import { head, btn, row, tag, task, seg, area, empty, goBtn } from '../../ui.js';
+import { btn, row, tag, task, area, empty, goBtn } from '../../ui.js';
 import { brief } from '../../context.js';
 import { KIND_OF } from '../../templates.js';
-import { W, noPaper, ideaText, aiTag, pageLink } from './common.js';
+import { ideaText } from './common.js';
 
-let part = 'search';
-export async function reading(el) {
-  if (!S.p) { noPaper(el); return; } const w = W(); const tk = task('write/reading'); const box = h('div');
-  const tabs = seg([['search', t('检索', 'Search')], ['import', t('导入 Zotero', 'Import from Zotero')], ['cards', t('笔记卡', 'Reading cards')], ['table', t('对比表', 'Comparison')], ['groups', t('相关工作分组', 'Related work')], ['gaps', t('研究空白', 'Gaps')]], part, (v) => { part = v; draw(); }, t('读文献', 'Reading'));
-  const draw = () => fill(box, { search: searchPart, import: importPart, cards: cardsPart, table: tablePart, groups: groupsPart, gaps: gapsPart }[part](w, tk, draw));
-  fill(el, head(t('读文献', 'Reading'), t('找文献、做笔记、横向比较，最后整理成相关工作和研究空白。每条摘出来的原话都会回到 PDF 里核对页码。', 'Find papers, take notes, compare them, then shape the related work and the gaps. Every quote is checked against the PDF for its page.')), tabs, tk.el, box); draw();
+/** 找新文献：检索在前，从 Zotero 导入收在下面 */
+export function findView(w) { const tk = task('write/lib/find'); const box = h('div.cards'); const draw = () => fill(box, searchPart(w, tk, draw)); draw(); return [tk.el, box, h('details', h('summary', t('从 Zotero 导入条目', 'Import entries from Zotero')), h('div.cards', importPart(w)))]; }
+/** 放在一起比：对比表 → 分组 → 空白，从上到下 */
+export function compareView(w) {
+  const block = (id, title, part) => { const tk = task(`write/lib/${id}`); const box = h('div.cards'); const draw = () => fill(box, part(w, tk, draw)); draw(); return [h('h3', title), tk.el, box]; };
+  return [block('table', t('对比表', 'Comparison table'), tablePart), block('groups', t('相关工作分组', 'Related work groups'), groupsPart), block('gaps', t('研究空白', 'Research gaps'), gapsPart)];
 }
 const doiLink = (doi) => doi && h('a', { href: 'https://doi.org/' + doi, target: '_blank', rel: 'noopener noreferrer' }, doi);
 const inBib = (x) => bib().some((b) => (x.doi && b.doi === x.doi) || (b.title && similar(b.title, x.title) > 0.95));
@@ -51,7 +51,7 @@ export function planRefs(items, have = bib()) {
   }
   return { out, dup };
 }
-function importPart(w, tk, redraw) {
+function importPart() {
   let plan = null; const info = h('div'); let paste = '';
   const show = () => fill(info, plan ? [h('p.note', t(`能加入 ${plan.out.length} 条，跳过 ${plan.dup} 条重复的。`, `${plan.out.length} new entries; ${plan.dup} duplicates skipped.`)), plan.out.length ? h('ul.list', plan.out.slice(0, 50).map((x) => h('li', h('span.mono', x.key), h('span.fill', clip(x.title, 120))))) : null, plan.out.length ? row(btn(t(`写进 .bib（${plan.out.length} 条）`, `Write ${plan.out.length} entries to .bib`), commit, 'main')) : null] : null);
   const take = (name, text) => { const items = parseRefs(name, text); if (!items.length) { toast(t('没认出文献条目。支持 .bib、.ris 和 CSL JSON。', 'No entries recognised. Use .bib, .ris or CSL JSON.'), 'bad'); return; } plan = planRefs(items); show(); };
@@ -59,33 +59,15 @@ function importPart(w, tk, redraw) {
   return [h('p.note', t('在 Zotero 里选中文献 → 右键“导出条目”，格式选 BibTeX、RIS 或 CSL JSON，再在这里导入。装了 Better BibTeX 的话，引用 key 会原样保留。', 'In Zotero, select items → right click → Export Items, choose BibTeX, RIS or CSL JSON, then import here. With Better BibTeX, citation keys are kept as they are.')),
     row(btn(t('选导出的文件', 'Choose the exported file'), () => pickInput({ accept: '.bib,.ris,.json,.txt', multiple: false, onFiles: async ([f]) => take(f.name, await f.text()) }), 'main')),
     h('details', h('summary', t('或者粘贴内容', 'Or paste the content')), area('', (v) => { paste = v; }, { rows: 6, 'aria-label': t('BibTeX、RIS 或 CSL JSON', 'BibTeX, RIS or CSL JSON') }), row(btn(t('读取', 'Read'), () => take('paste.txt', paste)))), info,
-    h('p.note', t('PDF 全文请在“文献 → 资料库”导入，笔记卡和对比表要用到。', 'Import full-text PDFs under References → Library; reading cards and the comparison table use them.')), goBtn(t('去资料库', 'Open the library'), 'refs/library')];
+    h('p.note', t('这里只加文献条目。PDF 全文在“论文库 → 我的论文”里导入。', 'This adds reference entries only. Import full-text PDFs under Library → My papers.'))];
 }
 
-// ---------- 17 阅读笔记卡 ----------
+// ---------- 笔记里的格子（笔记本身在每篇论文自己的页面里） ----------
 const FIELDS = () => [['problem', t('研究问题', 'Problem')], ['method', t('方法', 'Method')], ['data', t('数据和实验', 'Data and experiments')], ['result', t('主要结论', 'Main findings')], ['limit', t('局限', 'Limitations')]];
-const STAT = () => [['todo', t('待读', 'To read')], ['reading', t('在读', 'Reading')], ['done', t('已读', 'Read')]];
-async function makeCard(w, it, signal) {
-  const pages = await pagesOf(it); const text = pages.map((p, i) => `[page ${i + 1}]\n${p}`).join('\n\n').slice(0, 50000);
-  const r = await chat({ task: t('阅读笔记卡', 'Reading card'), signal, system: `Task: make a reading card for this paper using only its text. Fields: problem (the question it addresses), method, data (datasets, experiments or setup), result (main findings, with numbers), limit (limitations it admits or that are evident from the text). One to three sentences each, in ${explainIn()}; keep method names and numbers as in the paper. Then, for each field, copy one supporting sentence verbatim from the paper with its page.\nReturn: <card><problem>...</problem><method>...</method><data>...</data><result>...</result><limit>...</limit></card> then for each field <quote f="problem|method|data|result|limit" page="n">verbatim sentence</quote>`, user: `Paper: ${it.title}\n\n${text}` });
-  const c = one(r, 'card') || {}; let lost = 0; const quotes = []; for (const q of parseItems(r, 'quote')) { const pg = verifyQuote(q.text, pages, Number(q.page)); if (pg) quotes.push({ f: q.f, text: q.text, page: pg }); else lost++; }
-  const old = w.notes[it.id] || {}; w.notes[it.id] = { ...old, ...Object.fromEntries(FIELDS().map(([k]) => [k, c[k] || old[k] || ''])), quotes, lost, at: stamp(), status: old.status || 'done' }; touch();
-}
-function cardsPart(w, tk, redraw) {
-  const items = S.p.lib.filter((x) => !x.scanned); if (!items.length) return [empty(t('资料库里还没有能读的文献。导入 PDF 后，AI 能帮你预填笔记卡，每格都带原文和页码。', 'No readable papers yet. After importing PDFs, the AI can pre-fill reading cards with quotes and page numbers.'), goBtn(t('去导入 PDF', 'Import PDFs'), 'refs/library', 'main'))];
-  const all = () => tk.run(t('正在预填笔记卡…', 'Filling reading cards…'), async ({ signal, say }) => { const xs = items.filter((it) => !w.notes[it.id]?.at); if (!xs.length) throw new Error(t('每篇都有笔记卡了', 'Every paper already has a card')); let n = 0; await pool(xs, 2, async (it) => { await makeCard(w, it, signal); say(t(`已完成 ${++n} / ${xs.length} 篇`, `${n} of ${xs.length} done`)); }); redraw(); });
-  const card = (it) => { const c = w.notes[it.id] || {}; const st = task('write/card/' + it.id); return h('article.card', h('header', h('strong', clip(itemName(it), 60)), h('small', clip(it.title, 80)), c.ai && aiTag(), h('span.grow'), h('select', { value: c.status || 'todo', 'aria-label': t('状态', 'Status'), onchange: (e) => { w.notes[it.id] = { ...(w.notes[it.id] || {}), status: e.target.value }; touch(); } }, STAT().map(([v, n]) => h('option', { value: v }, n))), btn(c.at ? t('重新预填', 'Fill again') : t('AI 预填', 'AI fill'), () => st.run(t('正在读这篇…', 'Reading this paper…'), async ({ signal }) => { await makeCard(w, it, signal); redraw(); }), 'quiet')),
-    st.el, c.at || c.relation ? [c.one !== undefined ? h('label.field', h('span', t('一句话贡献', 'In one sentence')), area(c.one, (v) => { w.notes[it.id].one = v; touch(); }, { rows: 2 })) : null,
-      h('div.two', [...FIELDS().slice(0, 1), ...(c.gap !== undefined ? [['gap', t('缺口', 'Gap')]] : []), ...FIELDS().slice(1)].map(([k, n]) => h('label.field', h('span', n), area(c[k] || '', (v) => { w.notes[it.id][k] = v; touch(); }, { rows: 2 })))),
-      c.contribs?.length ? h('details', h('summary', t(`${c.contribs.length} 条贡献`, `${c.contribs.length} contributions`)), h('ol', c.contribs.map((x) => h('li', x.text, x.ev ? h('small', ` — ${x.ev}`) : null, ' ', pageLink(it, x.page, x.quote))))) : null, h('label.field', h('span', t('和我的论文有什么关系（自己写）', 'How it relates to my paper (your own words)')), area(c.relation || '', (v) => { w.notes[it.id] = { ...(w.notes[it.id] || {}), relation: v }; touch(); }, { rows: 2 })),
-      c.quotes?.length ? h('details', h('summary', t(`${c.quotes.length} 句原文`, `${c.quotes.length} quotes`)), h('ul.list', c.quotes.map((q) => h('li', h('div.fill', h('small', `${[...FIELDS(), ['gap', t('缺口', 'Gap')], ['one', t('一句话贡献', 'In one sentence')]].find((f) => f[0] === q.f)?.[1] || q.f} · `, pageLink(it, q.page, q.text)), h('p.paper', q.text)))))) : null, c.lost ? h('small', { style: { color: 'var(--amber)' } }, t(`有 ${c.lost} 句 AI 给的原文在 PDF 里找不到，已经丢掉。`, `${c.lost} quotes from the AI were not found in the PDF and were dropped.`)) : null]
-      : row(btn(t('自己写', 'Write it myself'), () => { w.notes[it.id] = { status: 'reading', relation: ' ' }; touch(); redraw(); }, 'quiet'))); };
-  return [row(btn(t('给还没有卡的预填', 'Fill all missing cards'), all, 'main'), h('small', t(`${items.length} 篇，${items.filter((x) => w.notes[x.id]?.at).length} 篇有卡`, `${items.length} papers, ${items.filter((x) => w.notes[x.id]?.at).length} with cards`))), h('div.cards', items.map(card))];
-}
 
 // ---------- 18 对比表 ----------
 function tablePart(w, tk, redraw) {
-  const items = S.p.lib.filter((x) => !x.scanned); if (items.length < 2) return [empty(t('至少要两篇有全文的文献才好比较。', 'At least two full-text papers are needed.'), goBtn(t('去导入 PDF', 'Import PDFs'), 'refs/library', 'main'))];
+  const items = S.p.lib.filter((x) => !x.scanned); if (items.length < 2) return [empty(t('至少要两篇有全文的文献才好比较。', 'At least two full-text papers are needed.'), goBtn(t('去导入 PDF', 'Import PDFs'), 'write/lib', 'main'))];
   const T = (w.table ||= { cols: [t('方法', 'Method'), t('数据', 'Data'), t('指标', 'Metric'), t('主要结果', 'Main result'), t('局限', 'Limitation')], rows: {} }); const show = h('div');
   const run = () => tk.run(t('正在填对比表…', 'Filling the table…'), async ({ signal, say }) => {
     let n = 0; await pool(items, 2, async (it) => {
@@ -121,14 +103,14 @@ function groupsPart(w, tk, redraw) {
     const bk = new Set(bib().map((b) => b.key)); x.paras = w.groups.list.map((g) => ({ id: uid(), point: `${g.name}${t('：', ': ')}${g.common}${g.weak ? `${t('；不足：', '; gap: ')}${g.weak}` : ''}`, ev: g.keys.filter((k) => bk.has(k)).map((k) => `cite:${k}`) })); if (!x.goal) x.goal = t('读者明白已有方法分几类、各差在哪里，以及本文的位置', 'Readers see the families of prior work, what each lacks, and where this paper fits'); touch(); toast(t('已放进大纲的“相关工作”，每组一段', 'Added to the outline: one paragraph per group'), 'good');
   };
   const G = w.groups;
-  return [row(btn(G ? t('重新分组', 'Group again') : t('分组', 'Group'), run, 'main'), G && btn(t('放进大纲的“相关工作”', 'Put into the outline'), toOutline)), h('p.note', t('有笔记卡的文献分得更准；没有卡的只看标题。', 'Papers with reading cards are grouped better; others are judged by title.')),
+  return [row(btn(G ? t('重新分组', 'Group again') : t('分组', 'Group'), run, 'main'), G && btn(t('放进大纲的“相关工作”', 'Put into the outline'), toOutline)), h('p.note', t('拆过的论文分得更准；没拆的只看标题。', 'Papers you have taken apart are grouped better; others are judged by title.')),
     G ? h('div.cards', G.list.map((g) => h('article.card', h('header', h('strong', g.name), h('span.grow'), h('small', g.keys.join(', '))), g.common && h('p', h('strong', t('共同点：', 'Common: ')), g.common), g.weak && h('p', h('strong', t('不足：', 'Lacks: ')), g.weak), g.ours && h('p.why', t('本文的不同：', 'This paper differs: ') + g.ours)))) : null];
 }
 
 // ---------- 20 研究空白 ----------
 function gapsPart(w, tk, redraw) {
   const run = () => tk.run(t('正在找研究空白…', 'Looking for gaps…'), async ({ signal }) => {
-    const src = cardsText(w); if (!Object.values(w.notes).some((c) => c.at)) throw new Error(t('先做几张笔记卡，空白要从读过的内容里找', 'Make some reading cards first; gaps come from what you have read'));
+    const src = cardsText(w); if (!Object.values(w.notes).some((c) => c.at)) throw new Error(t('先拆几篇论文，空白要从读过的内容里找', 'Take some papers apart first; gaps come from what you have read'));
     const xs = await askItems('gap', { task: t('研究空白', 'Research gaps'), signal, system: `Task: from these reading cards, list research gaps: things none of these papers does, or questions they leave open. Only gaps that the cards themselves support; name the papers each is based on (keys in square brackets). At most six, most important first. Write in ${explainIn()}.\nReturn: <gap><text>the gap in one sentence</text><keys>key, key</keys><why>which statements in the cards show it</why></gap>`, user: src });
     w.gaps = xs.filter((x) => x.text).map((x) => ({ id: uid(), text: x.text, keys: x.keys || '', why: x.why || '', ok: false })); touch(); redraw();
   });

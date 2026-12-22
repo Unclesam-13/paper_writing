@@ -5,7 +5,8 @@ import { chat, askItems, parseItems, one, pool } from '../../ai.js';
 import { similar } from '../../bib.js';
 import { sectionParas, detex, isMostlyCJK, stripComments, sentences } from '../../latex.js';
 import { queue, editList, findQuote } from '../../edits.js';
-import { head, btn, row, tag, task, seg, area, field, empty, check } from '../../ui.js';
+import { head, btn, row, tag, task, seg, area, field, empty, check, subOf, setSub } from '../../ui.js';
+import { fromPaper } from './use.js';
 import { brief, numbered, bibList, paperLang, styleHint, goalHint } from '../../context.js';
 import { retrieve, pagesOf, verifyQuote, itemName } from '../../pdf.js';
 import { citeInto } from '../refs.js';
@@ -19,9 +20,9 @@ const keysHint = () => `Available cite keys (key | title | year):\n${bibList(150
 const shown = (el, es, note) => fill(el, es.length ? editList(es) : h('p.note', t('原文里没找到插入的位置，请先在稿件里加上这一节的标题', 'No place to insert. Add this section heading to the manuscript first.')), note && h('p.why', note));
 
 let part = 'guide'; let secK = '';
-export async function draft(el) {
-  if (!S.p) { noPaper(el); return; } if (S.citeSel) part = 'cite'; const w = W(); const tk = task('write/draft'); const box = h('div');
-  const tabs = seg([['guide', t('写作向导', 'Guide')], ['para', t('要点扩成段落', 'Points to paragraphs')], ['intro', t('引言五步', 'Introduction')], ['discuss', t('讨论清单', 'Discussion')], ['stuck', t('卡住了', 'Stuck')], ['cite', t('推荐引用', 'Suggest citations')]], part, (v) => { part = v; draw(); }, t('写作', 'Writing'));
+export async function draft(el, rest) {
+  if (!S.p) { noPaper(el); return; } part = subOf(rest, ['guide', 'para', 'intro', 'discuss', 'stuck', 'cite'], part); if (S.citeSel) { part = 'cite'; setSub('write/draft/cite'); } const w = W(); const tk = task('write/draft'); const box = h('div');
+  const tabs = seg([['guide', t('写作向导', 'Guide')], ['para', t('要点扩成段落', 'Points to paragraphs')], ['intro', t('引言五步', 'Introduction')], ['discuss', t('讨论清单', 'Discussion')], ['stuck', t('卡住了', 'Stuck')], ['cite', t('推荐引用', 'Suggest citations')]], part, (v) => { part = v; setSub(`write/draft/${v}`); draw(); }, t('写作', 'Writing'));
   const draw = () => fill(box, { guide: guidePart, para: paraPart, intro: introPart, discuss: discussPart, stuck: stuckPart, cite: citePart }[part](w, tk, draw));
   fill(el, head(t('写作', 'Writing'), t('一节一节写。AI 写出的每一段都先进“修改”队列，你点“接受”才会写进稿件；缺的数据和出处会标成 [TO ADD]。', 'Write one section at a time. Every AI paragraph waits in the edit queue until you accept it; missing data and sources are marked [TO ADD].')), tabs, tk.el, box); draw();
 }
@@ -71,7 +72,7 @@ function introPart(w, tk, redraw) {
     const r = await chat({ task: t('引言五步', 'Introduction in five steps'), signal, system: `Task: write the Introduction from the author's five notes as a funnel: background, gap, what this paper does, contributions, organisation. Three to five paragraphs; put the contributions in a list if there are several. Use only the author's notes and the manuscript. Where a citation is needed and no listed key fits, write [TO ADD: citation for ...]. Use only cite keys from the list. Language: ${paperLang()}. ${fmt()}${styleHint()}\nReturn: <intro>the text</intro><notes>in ${explainIn()}: what is still weak or missing</notes>`, user: `${brief()}\n\n${STEPS().map(([k, n]) => `${n}\n${I[k] || '(empty)'}`).join('\n\n')}\n\n${keysHint()}` });
     const text = one(r, 'intro')?.text || r; const note = one(r, 'notes')?.text || ''; shown(res, insertInto(sec, text, { why: note, task: t('引言五步', 'Introduction'), extra: Object.values(I).join('\n') + ideaText() }), note);
   });
-  return [h('p.note', sec ? t(`写好的引言会插到“${secName(sec)}”的末尾，先进修改队列。`, `The text goes to the end of “${secName(sec)}”, through the edit queue.`) : t('稿件里还没有引言这一节。', 'The manuscript has no Introduction yet.')), row(btn(t('从“构思”带入空着的步骤', 'Fill empty steps from Idea'), () => { pre(); redraw(); }, 'quiet')), h('div.cards', STEPS().map(([k, n]) => h('label.field', h('span', n), area(I[k] || '', (v) => { I[k] = v; touch(); }, { rows: k === 'contrib' ? 4 : 2 })))), row(btn(t('组织成引言', 'Write the introduction'), run, 'main')), res];
+  return [h('p.note', sec ? t(`写好的引言会插到“${secName(sec)}”的末尾，先进修改队列。`, `The text goes to the end of “${secName(sec)}”, through the edit queue.`) : t('稿件里还没有引言这一节。', 'The manuscript has no Introduction yet.')), row(btn(t('从“构思”带入空着的步骤', 'Fill empty steps from Idea'), () => { pre(); redraw(); }, 'quiet')), h('div.cards', STEPS().map(([k, n]) => h('label.field', h('span', n), area(I[k] || '', (v) => { I[k] = v; touch(); }, { rows: k === 'contrib' ? 4 : 2 }), k === 'gap' ? (I.from || []).filter((x) => (I.gap || '').includes(x.text)).map((x) => fromPaper(x)) : null))), row(btn(t('组织成引言', 'Write the introduction'), run, 'main')), res];
 }
 
 // ---------- 30 讨论清单 ----------
@@ -109,7 +110,7 @@ function citePart(w, tk, redraw) {
   const C = (w.cite ||= { text: '', res: [] }); if (S.citeSel) { C.text = S.citeSel.text; C.res = []; S.citeSel = null; touch(); }
   const items = S.p.lib.filter((x) => !x.scanned && x.key && bib().some((b) => b.key === x.key));
   const run = () => tk.run(t('正在资料库里找…', 'Searching your library…'), async ({ signal, say }) => {
-    const s = C.text.trim(); if (!s) throw new Error(t('先写或选一句话', 'Enter or choose a sentence first')); if (!items.length) throw new Error(t('资料库里还没有对应到 .bib 的全文。先在“文献 → 资料库”导入 PDF 并匹配条目。', 'No full texts linked to .bib entries. Import PDFs under References → Library and match them.'));
+    const s = C.text.trim(); if (!s) throw new Error(t('先写或选一句话', 'Enter or choose a sentence first')); if (!items.length) throw new Error(t('资料库里还没有对应到 .bib 的全文。先在“论文库”导入 PDF，再到“稿件 → 文献 → 资料库”匹配条目。', 'No full texts linked to .bib entries. Import PDFs under References → Library and match them.'));
     let q = detex(s); if (isMostlyCJK(q)) q += ' ' + (await chat({ task: t('生成检索词', 'Search terms'), signal, record: false, system: 'Task: give 8 to 15 English keywords and synonyms for finding this statement in papers. Output the words only, separated by spaces.', user: q }));
     const cs = await retrieve(items, q, 12, 3); if (!cs.length) throw new Error(t('资料库里没找到相关的段落', 'No related passages in the library')); say(t('正在挑出能支持这句话的…', 'Choosing the ones that support it…'));
     const xs = await askItems('c', { task: t('推荐引用', 'Suggest citations'), signal, system: 'Task: which of these passages actually support the author\'s statement? Pick at most three different papers. Only papers whose passage states the same thing; partial support must say so in "why". If none fits, return NONE.\nReturn: <c key="the paper key"><quote>the supporting sentence, verbatim from the passage</quote><page>n</page><why>one sentence</why></c>', user: `Statement: ${s}\n\nPassages:\n${cs.map((c) => `[${itemName(c.it)}, page ${c.page}] ${c.text}`).join('\n\n')}` });
@@ -127,9 +128,9 @@ function citePart(w, tk, redraw) {
 let dpart = 'method';
 export async function data(el) {
   if (!S.p) { noPaper(el); return; } const w = W(); const tk = task('write/data'); const box = h('div');
-  const tabs = seg([['method', t('方法从实验记录起草', 'Method from records')], ['results', t('结果从数据起草', 'Results from data')], ['figure', t('图注', 'Captions')], ['formula', t('公式', 'Equations')]], dpart, (v) => { dpart = v; draw(); }, t('图表公式', 'Figures and equations'));
+  const tabs = seg([['method', t('方法从实验记录起草', 'Method from records')], ['results', t('结果从数据起草', 'Results from data')], ['figure', t('图注', 'Captions')], ['formula', t('公式', 'Equations')]], dpart, (v) => { dpart = v; draw(); }, t('我的图表', 'My figures'));
   const draw = () => fill(box, { method: methodPart, results: resultsPart, figure: figurePart, formula: formulaPart }[dpart](w, tk, draw));
-  fill(el, head(t('图表公式', 'Figures, tables, equations'), t('把实验记录、数据表、图和公式变成论文里的文字。数字只用你给的，对不上的会标出来。', 'Turn records, data, figures and equations into text. Only your numbers are used; anything that does not match is flagged.')), tabs, tk.el, box); draw();
+  fill(el, head(t('我的图表', 'My figures, tables and equations'), t('把实验记录、数据表、图和公式变成论文里的文字。数字只用你给的，对不上的会标出来。', 'Turn records, data, figures and equations into text. Only your numbers are used; anything that does not match is flagged.')), tabs, tk.el, box); draw();
 }
 function methodPart(w, tk) {
   const M = (w.method ||= { sec: secOfKind('method')?.key || '', params: '', mats: [] }); const mats = new Set(M.mats); const res = h('div');
@@ -185,8 +186,8 @@ function formulaPart(w, tk, redraw) {
     const r = await chat({ task: t('口述转公式', 'Words to equation'), signal, system: `Task: turn the author's description into one LaTeX equation. Reuse the notation in the symbol table; introduce new symbols only when needed. Then read the equation back in plain words so the author can check it says what they meant. Write the reading in ${explainIn()}.\nReturn: <tex>the equation only, no environment and no dollar signs</tex><read>the equation read back in words</read><new>new symbols it introduces, one per line as "symbol: meaning", or empty</new>`, user: `Description: ${E.what}\n\nSymbol table:\n${sym || '(empty)'}` });
     const tex = one(r, 'tex')?.text || ''; const read = one(r, 'read')?.text || ''; const nw = (one(r, 'new')?.text || '').split('\n').map((x) => x.split(/[:：]/)).filter((x) => x.length > 1 && x[0].trim());
     const ta = h('textarea.mono', { rows: 3, value: tex, 'aria-label': 'LaTeX' }); const wrap = () => (isMd() ? `$$\n${ta.value}\n$$${E.label && E.label !== 'eq:' ? ` {#${E.label}}` : ''}` : `\\begin{equation}\n${ta.value}${E.label && E.label !== 'eq:' ? `\n\\label{${E.label}}` : ''}\n\\end{equation}`);
-    fill(out, ta, h('p.why', t('读回来是：', 'It reads: ') + read), nw.length ? h('div', h('small', t('新引入的符号：', 'New symbols: ')), h('ul', nw.map(([k, v]) => h('li', h('span.mono', k.trim()), ' — ', v.trim()))), btn(t('加进符号表', 'Add to the symbol table'), () => { for (const [k, v] of nw) w.symbols[k.trim()] ||= v.trim(); touch(); toast(t('已加进“规范 → 符号”', 'Added under Conventions → Symbols'), 'good'); }, 'quiet')) : null, row(btn(t('插到稿件光标处', 'Insert at cursor'), () => insertAtCursor(wrap()), 'main'), btn(t('复制', 'Copy'), () => copyText(wrap()))));
+    fill(out, ta, h('p.why', t('读回来是：', 'It reads: ') + read), nw.length ? h('div', h('small', t('新引入的符号：', 'New symbols: ')), h('ul', nw.map(([k, v]) => h('li', h('span.mono', k.trim()), ' — ', v.trim()))), btn(t('加进符号表', 'Add to the symbol table'), () => { for (const [k, v] of nw) w.symbols[k.trim()] ||= v.trim(); touch(); toast(t('已加进“用词和符号 → 符号表”', 'Added under Terms and symbols → Symbols'), 'good'); }, 'quiet')) : null, row(btn(t('插到稿件光标处', 'Insert at cursor'), () => insertAtCursor(wrap()), 'main'), btn(t('复制', 'Copy'), () => copyText(wrap()))));
   });
   return [h('label.field', h('span', t('用话描述公式', 'Describe the equation in words')), area(E.what, (v) => { E.what = v; touch(); }, { rows: 3, placeholder: t('比如：估计误差是 K 次试验里角度估计值和真实值之差的平方的平均，再开根号', 'For example: the error is the root of the mean squared difference between the estimated and true angles over K trials') })),
-    row(h('label.check', t('标签', 'Label'), h('input', { type: 'text', value: E.label, style: { width: '140px' }, oninput: (e) => { E.label = e.target.value; touch(); } })), btn(t('写成公式', 'Write the equation'), run, 'main')), h('small', t('会用“规范 → 符号”里已有的记号。AI 会把公式再读一遍给你核对。', 'Uses the notation in Conventions → Symbols, and reads the equation back so you can check it.')), out];
+    row(h('label.check', t('标签', 'Label'), h('input', { type: 'text', value: E.label, style: { width: '140px' }, oninput: (e) => { E.label = e.target.value; touch(); } })), btn(t('写成公式', 'Write the equation'), run, 'main')), h('small', t('会用“用词和符号 → 符号表”里已有的记号。AI 会把公式再读一遍给你核对。', 'Uses the notation in Conventions → Symbols, and reads the equation back so you can check it.')), out];
 }

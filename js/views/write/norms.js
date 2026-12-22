@@ -4,9 +4,10 @@ import { S, doc, touch, jump, secName } from '../../store.js';
 import { chat, askItems, one, pool } from '../../ai.js';
 import { sentences, stripComments, sectionParas, isMostlyCJK } from '../../latex.js';
 import { queue, editList } from '../../edits.js';
-import { head, btn, row, tag, task, seg, area, empty, refresh } from '../../ui.js';
+import { head, btn, row, tag, task, seg, area, empty, refresh, subOf, setSub } from '../../ui.js';
 import { brief, paperLang } from '../../context.js';
-import { W, noPaper, secSelect, secKey, insertInto, aiTag, pageLink } from './common.js';
+import { W, noPaper, secSelect, secKey, insertInto, aiTag } from './common.js';
+import { fromPaper } from './use.js';
 
 // ---------- 符号 ----------
 const GREEK = 'alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|kappa|lambda|mu|nu|xi|pi|varpi|rho|varrho|sigma|varsigma|tau|upsilon|phi|varphi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega';
@@ -58,11 +59,11 @@ export function zhChecks(d) {
 }
 
 let part = 'symbols';
-export async function norms(el) {
-  if (!S.p) { noPaper(el); return; } const w = W(); const tk = task('write/norms'); const box = h('div');
-  const tabs = seg([['symbols', t('符号表', 'Symbols')], ['terms', t('术语和缩写', 'Terms and abbreviations')], ['zh', t('中文写作规范', 'Chinese conventions')]], part, (v) => { part = v; draw(); }, t('规范', 'Conventions'));
+export async function norms(el, rest) {
+  if (!S.p) { noPaper(el); return; } part = subOf(rest, ['symbols', 'terms', 'zh'], part); const w = W(); const tk = task('write/norms'); const box = h('div');
+  const tabs = seg([['symbols', t('符号表', 'Symbols')], ['terms', t('术语和缩写', 'Terms and abbreviations')], ['zh', t('中文写作规范', 'Chinese conventions')]], part, (v) => { part = v; setSub(`write/norms/${v}`); draw(); }, t('用词和符号', 'Terms and symbols'));
   const draw = () => fill(box, { symbols: symPart, terms: termPart, zh: zhPart }[part](w, tk, draw));
-  fill(el, head(t('规范', 'Conventions'), t('符号第一次出现有没有定义、同一个东西是不是一直叫同一个名字、中文标点和单位写得对不对。查找都在本机完成。', 'Is every symbol defined at first use, is each thing always called the same, are Chinese punctuation and units right. The scans run locally.')), tabs, tk.el, box); draw();
+  fill(el, head(t('用词和符号', 'Terms and symbols'), t('符号第一次出现有没有定义、同一个东西是不是一直叫同一个名字、中文标点和单位写得对不对。查找都在本机完成。', 'Is every symbol defined at first use, is each thing always called the same, are Chinese punctuation and units right. The scans run locally.')), tabs, tk.el, box); draw();
 }
 function symPart(w, tk, redraw) {
   const xs = symbolsOf(doc()); if (!xs.length) return [empty(t('稿件里没有数学符号', 'No mathematical symbols in the manuscript'))];
@@ -80,7 +81,7 @@ function termPart(w, tk, redraw) {
   return [h('h3', t('缩写', 'Abbreviations')), ab.length ? h('ul.list', ab.map((a) => h('li', h('span.mono', { style: { 'min-width': '70px' } }, a.abbr), h('div.fill', a.def ? h('span', a.def.full) : h('span', { style: { color: 'var(--ink2)' } }, t('没找到全称', 'No full form found')), ' ', h('small', `×${a.n}`), a.late && tag(t('全称写在第一次使用之后', 'Defined after first use'), 'warn'), a.twice && tag(t('定义了不止一次', 'Defined more than once'), 'info'), !a.def && tag(t('没有定义', 'Not defined'), 'warn')), btn(t('第一次', 'First use'), () => jump(a.first, a.first + a.abbr.length), 'link')))) : h('p.note', t('没有找到缩写', 'No abbreviations found')),
     h('h3', t('术语统一', 'Consistent terms')), row(btn(t('让 AI 找说法不一致的', 'Find inconsistent terms'), find, 'main'), btn(t('自己加一条', 'Add one'), () => { T.push({ id: uid(), pref: '', avoid: [], why: '' }); touch(); redraw(); })),
     T.length ? h('div.cards', T.map((x, i) => { const hits = x.avoid.flatMap((a) => count(a).map((p) => [p, a])); return h('article.card', h('header', x.ai ? aiTag() : null, h('input', { type: 'text', value: x.pref, placeholder: t('统一用', 'Use'), 'aria-label': t('统一用', 'Preferred'), oninput: (e) => { x.pref = e.target.value; x.ai = false; touch(); } }), h('span', t('不用', 'instead of')), h('input', { type: 'text', value: x.avoid.join(', '), placeholder: t('别的写法，逗号分开', 'Other forms, comma separated'), style: { flex: '1' }, onchange: (e) => { x.avoid = e.target.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean); touch(); redraw(); } }), btn('×', () => { T.splice(i, 1); touch(); redraw(); }, 'icon', { 'aria-label': t('删掉', 'Remove') })), x.why && h('small', x.why), hits.length ? h('div.row', h('small', t(`还有 ${hits.length} 处：`, `${hits.length} left:`)), hits.slice(0, 20).map(([p, a], k) => btn(`${k + 1}`, () => jump(p, p + a.length), 'link', { title: a }))) : h('small', { style: { color: 'var(--green)' } }, t('已经统一了', 'Consistent'))); })) : h('p.note', t('还没有术语条目', 'No terms yet')),
-    w.glossary?.length ? [h('h3', t('从文献里学到的术语', 'Terms learned from papers')), h('p.note', t('在“拆文章”里拆别人的论文时摘出来的。写的时候照着用，译名统一。', 'Collected when taking other papers apart. Use them consistently when you write.')), h('div.scroll', h('table', h('thead', h('tr', [t('术语', 'Term'), t('中文', 'Chinese'), t('含义', 'Meaning'), t('出处', 'Source'), ''].map((x) => h('th', x)))), h('tbody', w.glossary.map((g, i) => { const it = S.p.lib.find((x) => x.id === g.item); return h('tr', h('td', h('strong', g.term)), h('td', h('input', { type: 'text', value: g.zh || '', 'aria-label': t('中文', 'Chinese'), style: { 'min-width': '100px' }, oninput: (e) => { g.zh = e.target.value; touch(); } })), h('td', h('small', g.meaning)), h('td', h('small', clip(g.from, 30)), ' ', pageLink(it, g.page, g.term)), h('td', btn('×', () => { w.glossary.splice(i, 1); touch(); redraw(); }, 'icon', { 'aria-label': t('删掉', 'Remove') }))); }))))] : null];
+    w.glossary?.length ? [h('h3', t('从文献里学到的术语', 'Terms learned from papers')), h('p.note', t('在论文库里点“用到”放过来的。写的时候照着用，译名统一。', 'Added from papers in your library. Use them consistently when you write.')), h('div.scroll', h('table', h('thead', h('tr', [t('术语', 'Term'), t('中文', 'Chinese'), t('含义', 'Meaning'), t('出处', 'Source'), ''].map((x) => h('th', x)))), h('tbody', w.glossary.map((g, i) => h('tr', h('td', h('strong', g.term)), h('td', h('input', { type: 'text', value: g.zh || '', 'aria-label': t('中文', 'Chinese'), style: { 'min-width': '100px' }, oninput: (e) => { g.zh = e.target.value; touch(); } })), h('td', h('small', g.meaning)), h('td', fromPaper({ ...g, tab: 'terms' })), h('td', btn('×', () => { w.glossary.splice(i, 1); touch(); redraw(); }, 'icon', { 'aria-label': t('删掉', 'Remove') })))))))] : null];
 }
 function zhPart() {
   const d = doc(); if (!d.paras.some((p) => isMostlyCJK(p.plain))) return [empty(t('稿件里没有中文段落', 'The manuscript has no Chinese paragraphs'))];
