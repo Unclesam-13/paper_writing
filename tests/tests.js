@@ -226,4 +226,61 @@ await test('写回科研工作台：新建笔记；更新自己写的那份；�
 });
 await opfs.removeEntry('pwtest', { recursive: true }); if (keep) localStorage.setItem('pw.last', keep);
 
+// ---------- 整库备份和恢复 ----------
+import * as BK from '../js/backup.js';
+import { sleep } from '../js/core.js';
+{
+  const KEY = ['sk', 'fake', 'x'.repeat(24), '01'].join('-'); const OA = 'oa' + 'y'.repeat(20); const old = [localStorage.getItem('pw.key'), localStorage.getItem('pw.oaKey'), sessionStorage.getItem('pw.key')];
+  const back = (s, k, v) => (v === null ? s.removeItem(k) : s.setItem(k, v)); localStorage.setItem('pw.oaKey', JSON.stringify(OA));
+  const rnd = (n) => { const u = new Uint8Array(n); for (let i = 0; i < n; i += 65536) crypto.getRandomValues(u.subarray(i, Math.min(n, i + 65536))); return u; };
+  const bytes = async (v) => new Uint8Array(v instanceof Blob ? await v.arrayBuffer() : v); const same = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const only = (...ids) => (xs) => Object.fromEntries(xs.filter((x) => !ids.includes(x.id)).map((x) => [x.id, 'skip'])); // 不碰这个浏览器里原有的稿件
+  const png = rnd(70001); const pdf = rnd(200003); const tiny = rnd(5); const pages = ['第一页 “引号” \ud835 half', '', 'p3\u2028\u0000']; let id; let want; let file; let kk;
+  const keysOf = async (pid) => (await DB.keys('blobs')).filter((k) => k.startsWith(pid + '/')).map((k) => k.slice(pid.length + 1));
+  const make = async () => {
+    const p = await ST.createProject('备份测试', [{ path: 'main.tex', text: '\\documentclass{article}\n正文 😀\ttab' }, { path: 'refs.bib', text: '' }], { hasDir: true }); for (let i = 0; i < 100 && !p.w.snaps?.length; i++) await sleep(20); // 等应用自动存好第一份快照
+    p.files.push({ path: 'fig/图 1.png', kind: 'bin', size: png.length }); p.chat.push({ role: 'user', text: `oops ${KEY} pasted` }); await ST.flush();
+    await DB.put('blobs', `${p.id}/fig/图 1.png`, new Blob([png], { type: 'image/png' })); await DB.put('blobs', `${p.id}/libpdf/a1`, pdf.buffer.slice(0)); await DB.put('blobs', `${p.id}/lib/a1`, pages); await DB.put('blobs', `${p.id}/snap/s1`, [{ path: 'main.tex', text: 'old\r\n' }]); await DB.put('blobs', `${p.id}/asset/a1/x`, new Blob([tiny], { type: 'image/png' }));
+    await DB.put('kv', 'dir:' + p.id, await navigator.storage.getDirectory()); kk = await keysOf(p.id); eq(kk.length, 6); return p.id;
+  };
+  const checkBlobs = async (pid) => {
+    eq(await keysOf(pid), kk);
+    const a = await DB.get('blobs', `${pid}/fig/图 1.png`); yes(a instanceof Blob && a.type === 'image/png' && same(await bytes(a), png), 'png'); const b = await DB.get('blobs', `${pid}/libpdf/a1`); yes(b instanceof ArrayBuffer && same(await bytes(b), pdf), 'pdf'); yes(same(await bytes(await DB.get('blobs', `${pid}/asset/a1/x`)), tiny), 'asset');
+    yes((await DB.get('blobs', `${pid}/lib/a1`)).every((s, i) => s === pages[i]), 'pages'); eq(await DB.get('blobs', `${pid}/snap/s1`), [{ path: 'main.tex', text: 'old\r\n' }]);
+  };
+  await test('备份里没有密钥，也没有文件夹句柄和设置', async () => {
+    for (const [ls, ss] of [[KEY, null], [null, KEY]]) { // 记住的密钥、只在本次打开有效的密钥
+      back(localStorage, 'pw.key', ls && JSON.stringify(ls)); back(sessionStorage, 'pw.key', ss); if (!id) id = await make(); const r = await BK.makeBackup(); file = r.blob; yes(r.removed >= 1);
+      const raw = await file.arrayBuffer(); const s = new TextDecoder('latin1').decode(raw); for (const k of [KEY, OA, 'pw.key', 'dir:']) yes(!s.includes(k), 'found ' + k.slice(0, 6));
+      const names = [...(await RD.unzip(file)).keys()]; yes(names.every((n) => /^(manifest\.json$|projects\/|blobs\/)/.test(n)), names.join());
+    }
+    want = JSON.stringify(await DB.get('projects', id)).replace(KEY, '[key removed]').replace('"hasDir":true', '"hasDir":false');
+  });
+  await test('备份 → 删除 → 恢复：稿件和附件逐字节一致', async () => {
+    await ST.removeProject(id); eq((await DB.keys('blobs')).filter((k) => k.startsWith(id)).length, 0); const r = await BK.restoreBackup(await BK.readBackup(file), { onClash: only(id) });
+    eq(r, { done: [{ id, name: '备份测试', lost: [] }], failed: [] }); eq(JSON.stringify(await DB.get('projects', id)), want); await checkBlobs(id); yes(await ST.openProject(id)); eq(ST.file('main.tex').text, '\\documentclass{article}\n正文 😀\ttab');
+  });
+  await test('恢复时已有同一份：先问，默认保留两份，原来那份一个字不变', async () => {
+    ST.setText('main.tex', '\\documentclass{article}\nnewer'); await ST.flush(); const now = JSON.stringify(await DB.get('projects', id)); const bk = await BK.readBackup(file); const n = (await DB.keys('projects')).length; let asked;
+    eq(await BK.restoreBackup(bk, { onClash: async (xs) => { asked = xs; return null; } }), null); yes(asked.some((x) => x.id === id && x.name === '备份测试')); eq((await DB.keys('projects')).length, n);
+    eq((await BK.restoreBackup(bk, { onClash: (xs) => Object.fromEntries(xs.map((x) => [x.id, 'skip'])) })).done, []); eq((await DB.keys('projects')).length, n);
+    const { done: [c], failed } = await BK.restoreBackup(bk, { onClash: only(id) }); eq(failed, []); yes(c.id !== id && c.name !== '备份测试' && c.name.startsWith('备份测试'), c.name); eq((await DB.keys('projects')).length, n + 1);
+    eq(JSON.stringify(await DB.get('projects', id)), now); await checkBlobs(id); await checkBlobs(c.id); eq((await DB.get('projects', c.id)).files[0].text, '\\documentclass{article}\n正文 😀\ttab'); await ST.removeProject(c.id); await checkBlobs(id);
+  });
+  await test('坏掉的备份：附件损坏会指出来，正文照常恢复；不是备份的文件不写入任何东西', async () => {
+    await ST.removeProject(id); const u = await bytes(file); const at = u.findIndex((x, i) => x === png[0] && png.subarray(0, 40).every((y, k) => u[i + k] === y)); u[at + 9] ^= 1;
+    const r = await BK.restoreBackup(await BK.readBackup(new Blob([u])), { onClash: only(id) }); eq(r.done, [{ id, name: '备份测试', lost: ['fig/图 1.png'] }]); eq((await DB.get('projects', id)).files.map((f) => f.path), ['main.tex', 'refs.bib']); await ST.removeProject(id);
+    for (const b of [file.slice(0, file.size - 400), makeZip([{ name: 'main.tex', data: 'x' }]), blob('hello')]) { let e = null; try { await BK.readBackup(b); } catch (x) { e = x; } yes(e, 'accepted a bad file'); }
+  });
+  await test('申请长期保存：有稿件才申请，每次打开只申请一次', async () => {
+    const st = navigator.storage; let n = 0; st.persisted = async () => n > 0; st.persist = async () => { n++; return true; };
+    try { const p = await ST.createProject('P', [{ path: 'main.tex', text: 'x' }]); await BK.keepData(); await BK.keepData(); eq(n, 1); const x = await BK.storageInfo(); eq(x.kept, true); yes(x.used >= 0 && x.quota > 0); await ST.removeProject(p.id); } finally { delete st.persisted; delete st.persist; }
+  });
+  await test('读压缩过的 ZIP', async () => {
+    const z = new Uint8Array(await new Response(blob('正文'.repeat(500)).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); const u = await bytes(makeZip([{ name: 'a.txt', data: z }, { name: 'b.txt', data: 'plain' }])); u[8] = 8; const c = u.findIndex((x, i) => x === 0x50 && u[i + 1] === 0x4b && u[i + 2] === 1 && u[i + 3] === 2); u[c + 10] = 8;
+    const m = await RD.unzip(new Blob([u])); eq(new TextDecoder().decode(m.get('a.txt')), '正文'.repeat(500)); eq(new TextDecoder().decode(m.get('b.txt')), 'plain');
+  });
+  back(localStorage, 'pw.key', old[0]); back(localStorage, 'pw.oaKey', old[1]); back(sessionStorage, 'pw.key', old[2]); if (keep) localStorage.setItem('pw.last', keep);
+}
+
 document.getElementById('sum').textContent = `${pass} passed, ${fail} failed`; window.__tests = { pass, fail };

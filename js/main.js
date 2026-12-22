@@ -7,6 +7,7 @@ import { mountSheet, sheetHidden } from './sheet.js';
 import { pending } from './edits.js';
 import { aiReady } from './ai.js';
 import { running, jobList } from './jobs.js';
+import { keepData } from './backup.js';
 import './track.js';
 import home from './views/home.js';
 import write from './views/write.js';
@@ -89,6 +90,7 @@ document.documentElement.lang = getLang() === 'zh' ? 'zh-CN' : 'en';
 const theme = prefs.get('theme', 'auto'); if (theme !== 'auto') document.documentElement.dataset.theme = theme;
 const last = prefs.get('last'); if (last) { try { await openProject(last); } catch (e) { console.error(e); } }
 mountSheet(sheet); await render();
+on('project', keepData); keepData();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 let installEvt = null; addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; emit('installable'); });
 export const install = async () => { if (!installEvt) { toast(t('请用浏览器地址栏右侧的“安装”按钮', 'Use the Install button at the right of the address bar')); return; } installEvt.prompt(); installEvt = null; };

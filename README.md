@@ -42,7 +42,8 @@
 - 没有服务器，没有统计代码。稿件、意见、PDF 文字和密钥都存在你自己的浏览器里。
 - 用 AI 功能时，相关的稿件和文献段落会发给**你选的 AI 服务商**。
 - 核对文献、找文献和选期刊时，标题或关键词会发给 Crossref 和 OpenAlex。
-- 清除浏览器数据会删掉保存的进度，请定期“存成新副本”。
+- 清除浏览器数据会把稿件、PDF 和截图一起删掉。到“设置 → 数据和备份”点“备份全部数据”，会下载一个 ZIP；换电脑或数据丢失后点“从备份恢复”读回来。遇到已有的同一份稿件会先问你，默认保留两份，从不覆盖。备份里没有 AI 密钥，也没有加密，请放在安全的地方。
+- 有稿件时，应用会向浏览器申请长期保存，避免磁盘空间不足时被自动清理。同一页能看到是否获准、占了多少空间。它挡不住你自己清除浏览器数据，所以还是要备份。
 
 能直接从网页调用的 AI 服务：DeepSeek、OpenAI、Claude、通义千问、硅基流动、Kimi，以及本机的 Ollama 或 LM Studio（要在它们的设置里允许跨域访问）。
 
@@ -90,5 +91,7 @@ Drafting from scratch: templates, taking a paper apart (someone else’s PDF int
 Revising: comment roadmap and strategies, sentence-level edits with accept and undo, version comparison, find/replace lists, verification of claimed changes, reply letters, planning interviews, section goals, reverse outlines, a claim ledger, reference and retraction checks, missing citations, claim-to-source comparison, questions across PDFs with page numbers, simulated reviewers, proofreading, style matching, a phrase bank, Chinese notes to English, journal checklists, an AI-use log with a disclosure statement, journal search and editable slides.
 
 Privacy: there is no server and no analytics. Manuscripts, PDF text and your key stay in your browser. Relevant passages go to the AI provider you choose; titles and keywords go to Crossref and OpenAlex when you look up literature.
+
+Backups: clearing browser data deletes everything, so use Settings → Data and backup → Back up everything to download a ZIP of all manuscripts, PDFs and figure crops, and Restore from a backup to read it back. If a manuscript already exists you are asked first; by default both are kept and nothing is overwritten. The ZIP has no AI key and is not encrypted. The same page shows whether the browser agreed to keep the data long term and how much space it uses.
 
 To run it locally, serve this folder with any static web server, for example `tools\serve.ps1` on Windows. There is no build step.
