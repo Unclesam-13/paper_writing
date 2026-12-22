@@ -22,10 +22,10 @@ export function lib() {
 }
 /** 打开 PDF。传进去的是副本：pdf.js 会把数据转交给后台线程，原来的 ArrayBuffer 就不能再用了 */
 export const openPdf = async (buf) => (await lib()).getDocument({ data: new Uint8Array(buf.slice(0)), cMapUrl: `https://cdn.jsdelivr.net/npm/pdfjs-dist@${V}/cmaps/`, cMapPacked: true, isEvalSupported: false }).promise;
-/** 把一页画到画布上；scale 是相对 72dpi 的倍数 */
+/** 把一页画到画布上；scale 是相对 72dpi 的倍数。intent 用 print：默认方式靠屏幕刷新推进，页面切到后台就停住不画了 */
 export async function renderPage(pdf, n, scale = 2) {
   const p = await pdf.getPage(n); const v = p.getViewport({ scale }); const c = document.createElement('canvas'); c.width = Math.ceil(v.width); c.height = Math.ceil(v.height);
-  await p.render({ canvasContext: c.getContext('2d'), viewport: v, background: '#fff' }).promise; p.cleanup(); return c;
+  await p.render({ canvasContext: c.getContext('2d'), viewport: v, background: '#fff', intent: 'print' }).promise; p.cleanup(); return c;
 }
 
 function pageText(items) {
@@ -46,7 +46,7 @@ export async function readPdf(buf, say) {
 /** PDF 图转成 PNG，做幻灯片用 */
 export async function pdfToPng(buf, width = 1400) {
   const pdf = await openPdf(buf); const p = await pdf.getPage(1); const v0 = p.getViewport({ scale: 1 }); const v = p.getViewport({ scale: width / v0.width });
-  const c = document.createElement('canvas'); c.width = v.width; c.height = v.height; await p.render({ canvasContext: c.getContext('2d'), viewport: v, background: '#fff' }).promise; await pdf.destroy();
+  const c = document.createElement('canvas'); c.width = v.width; c.height = v.height; await p.render({ canvasContext: c.getContext('2d'), viewport: v, background: '#fff', intent: 'print' }).promise; await pdf.destroy();
   return new Promise((r) => c.toBlob((b) => r({ blob: b, w: c.width, h: c.height }), 'image/png'));
 }
 

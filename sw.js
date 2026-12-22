@@ -1,6 +1,6 @@
 // 离线支持：应用文件先走网络、断网时用缓存；固定版本的 PDF 组件缓存后直接用
 // Offline support: app files are network-first with a cache fallback; the pinned PDF component is cache-first
-const CACHE = 'paper-writing-v6';
+const CACHE = 'paper-writing-v8';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'demo/main.tex', 'demo/sections/method.tex', 'demo/references.bib',
   ...['main', 'core', 'db', 'store', 'latex', 'bib', 'diff', 'zip', 'ai', 'edits', 'litapi', 'pdf', 'context', 'ui', 'sheet', 'vault', 'rules', 'phrases', 'pptx', 'jobs', 'templates', 'mdtex', 'docx', 'readers', 'track', 'figx', 'math'].map((x) => `js/${x}.js`),
   ...['home', 'revise', 'argue', 'refs', 'review', 'language', 'submit', 'chat', 'settings', 'write'].map((x) => `js/views/${x}.js`),

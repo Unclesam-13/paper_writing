@@ -15,7 +15,7 @@ import { KIND_OF } from '../../templates.js';
 import { symbolsOf } from './norms.js';
 import { shares } from './plan.js';
 import { W, noPaper, ROLES, roleName, paraKey, srcLink, quoteTag, pageLink, rewritePara, freshKey, MAT_KINDS, STATUS, secWords } from './common.js';
-import { pdfAssets, eqTex, srcAssets, assetIssues, assetPanel, assetChips, assetsToMats } from './assets.js';
+import { ASSET_V, assignSecs, pdfAssets, eqTex, srcAssets, assetIssues, assetPanel, assetChips, assetsToMats } from './assets.js';
 import { pdfBytes, savePdfBytes } from '../../pdf.js';
 
 /** [编号, 名字, { mine: 自己的草稿放到哪, other: 别人的论文放到哪 }] */
@@ -62,7 +62,19 @@ export async function split(el) {
     if (mode === 'mine' && !doc().paras.length) { toast(t('稿件里还没有正文，没东西可拆', 'The manuscript has no text yet'), 'bad'); return; }
     if (mode === 'other' && !it) { toast(t('先选或导入一篇 PDF', 'Choose or import a PDF first'), 'bad'); return; }
     const old = SP.res[mode]; if (old && !Object.keys(old.done || {}).length && !(await ask(t('重新拆？', 'Take it apart again?'), t('上次拆出来、还没放进去的结果会被替换。', 'The previous result, not added yet, will be replaced.'), t('重新拆', 'Again')))) return;
-    tk.run(t('正在拆文章…', 'Taking the paper apart…'), async (ctx) => { const R = mode === 'mine' ? await runMine(w, sel, ctx) : await runOther(w, it, sel, ctx); SP.res[mode] = R; touch(); draw(); });
+    tk.run(t('正在拆文章…', 'Taking the paper apart…'), async (ctx) => { const R = mode === 'mine' ? await runMine(w, sel, ctx) : await runOther(w, it, sel, ctx, null, null, (r) => { SP.res[mode] = r; touch(); draw(); }); SP.res[mode] = R; touch(); draw(); });
+  };
+  // 只要图、表、公式：本机完成，不用 AI。已经拆过这一篇的，补进原来的结果里
+  const assetsOnly = async (mode, it) => {
+    if (mode === 'mine' && !doc().paras.length) { toast(t('稿件里还没有正文，没东西可拆', 'The manuscript has no text yet'), 'bad'); return; }
+    if (mode === 'other' && !it) { toast(t('先选或导入一篇 PDF', 'Choose or import a PDF first'), 'bad'); return; }
+    const old = SP.res[mode]; const same = old && (mode === 'mine' || old.item === it.id); const name = clip(old?.name || '', 40);
+    if (old && !same && !Object.keys(old.done || {}).length && !(await ask(t('换成这一篇？', 'Switch to this paper?'), t(`上次拆的是“${name}”，还没放进去的结果会被替换。`, `The last result is for “${name}”. Parts not added yet will be replaced.`), t('继续', 'Continue')))) return;
+    tk.run(t('正在拆图、表、公式…', 'Taking out figures, tables and equations…'), async (ctx) => {
+      const R = same ? old : { mode, at: stamp(), sel: [15], put: {}, done: {}, fails: [], ...(mode === 'other' ? { item: it.id, name: itemName(it) } : {}) };
+      if (mode === 'mine') R.assets = srcAssets(doc()); else await pdfAssets(R, it, ctx);
+      if (!R.sel.includes(15)) R.sel = sorted([...R.sel, 15]); R.fails = (R.fails || []).filter((f) => f.id !== 'assets'); SP.res[mode] = R; touch(); draw();
+    });
   };
   const retry = (R) => tk.run(t('正在重试没完成的几步…', 'Retrying the failed steps…'), async (ctx) => {
     const only = (R.fails || []).map((f) => f.id); const sel = new Set(R.sel);
@@ -82,8 +94,8 @@ export async function split(el) {
       : t('AI 只用这篇 PDF 的文字。每条都带页码，点页码能看原页；摘的原话在 PDF 里找不到的会标红、默认不勾。拆出来的东西只放进笔记卡、范文结构、素材和术语表，不会当成你自己的构思。', 'The AI uses only this PDF. Each item has a page; click it to see the page. Quotes not found in the PDF are marked red and left unticked. Results go to the reading card, model papers, materials and glossary, never into your own idea.');
     const R = SP.res[mode] && (mode === 'mine' || SP.res[mode].item === SP.item) ? SP.res[mode] : null;
     fill(box, src, h('h3', t('拆出哪些部分', 'What to take out')), parts,
-      row(btn(t('开始拆', 'Take it apart'), () => start(mode, sel, it), 'main'), btn(t('全选', 'All'), () => { SP.on[mode] = PARTS().filter((p) => p[2][mode]).map((p) => p[0]); touch(); draw(); }, 'quiet'), btn(t('全不选', 'None'), () => { SP.on[mode] = []; touch(); draw(); }, 'quiet')),
-      h('small', note), tk.el, R ? [failBox(R, () => retry(R)), mode === 'mine' ? mineView(w, R, tk, draw) : otherView(w, R, tk, draw)] : null);
+      row(btn(t('开始拆', 'Take it apart'), () => start(mode, sel, it), 'main'), btn(t('只拆图、表、公式（不用 AI）', 'Only figures, tables, equations (no AI)'), () => assetsOnly(mode, it)), btn(t('全选', 'All'), () => { SP.on[mode] = PARTS().filter((p) => p[2][mode]).map((p) => p[0]); touch(); draw(); }, 'quiet'), btn(t('全不选', 'None'), () => { SP.on[mode] = []; touch(); draw(); }, 'quiet')),
+      h('small', note), tk.el, R ? [failBox(R, () => retry(R)), oldNote(R, () => assetsOnly(mode, it)), mode === 'mine' ? mineView(w, R, tk, draw) : otherView(w, R, tk, draw)] : null);
   };
   fill(el, head(t('拆文章', 'Take apart'), t('把一篇文章拆成起草里的各个部分。别人的论文：学它的结构和写法、做读书笔记；你自己的草稿（包括 AI 写的）：反过来整理出构思、大纲和问题，再一段段改。拆完先预览，勾选的才放进去。', 'Take a paper apart into the drafting parts. Someone else’s paper: learn its structure and take reading notes. Your own draft (AI-written included): recover the idea, outline and problems, then revise paragraph by paragraph. You preview first; only what you tick is added.')),
     seg([['mine', t('自己的草稿（当前稿件）', 'My draft (this manuscript)')], ['other', t('别人的论文（资料库 PDF）', 'Someone else’s paper (library PDF)')]], SP.mode, (v) => { SP.mode = v; touch(); draw(); }, t('拆哪种文章', 'What to take apart')), box);
@@ -125,7 +137,7 @@ Write goal, todo, need, issue and fix in ${explainIn()}.`;
 async function runSteps(steps, say, signal) {
   let n = 0; const fails = []; const errs = [];
   const go = async (s) => { try { await s.fn(); } catch (e) { if (e.name === 'AbortError' || signal?.aborted) throw e; if (!(e instanceof AiError) && e.constructor !== Error) console.error(e); fails.push({ id: s.id, name: s.name, msg: e.message || String(e) }); errs.push(e); } say(t(`已完成 ${++n} / ${steps.length} 步`, `${n} of ${steps.length} steps done`)); };
-  for (const s of steps.filter((x) => x.first)) await go(s); // 别的步要用它的结果
+  await Promise.all(steps.filter((x) => x.first).map(go)); // 别的步要用它们的结果；它们之间互不相干，一起做
   await pool(steps.filter((x) => !x.first), 2, go);
   if (steps.length && fails.length === steps.length) throw errs[0];
   return fails;
@@ -203,7 +215,8 @@ export function pageChunks(body, max = 12000) {
   for (const pg of body.split(/(?=\[page \d+\]\n)/).filter((x) => x.trim())) { const n = numOf(pg.match(/^\[page (\d+)\]/)?.[1]); if (!cur || cur.text.length + pg.length > max) { cur = { from: n, to: n, text: '' }; out.push(cur); } cur.text += (cur.text ? '\n\n' : '') + pg.slice(0, max); cur.to = n; }
   return out;
 }
-async function runOther(w, it, sel, { signal, say }, R0 = null, only = null) {
+/** early(R)：图表公式截好了就先显示，不等 AI */
+async function runOther(w, it, sel, { signal, say }, R0 = null, only = null, early = null) {
   const pages = await pagesOf(it); if (!pages.length) throw new Error(t('这份 PDF 没有读出文字', 'No text could be read from this PDF'));
   const has = (n) => sel.has(n); const R = R0 || { mode: 'other', at: stamp(), sel: sorted(sel), item: it.id, name: itemName(it), put: {}, done: {}, words: countWords(pages.join(' ')) };
   const all = pages.map((p, i) => `[page ${i + 1}]\n${p}`).join('\n\n'); const cut = refsAt(all); const body = cut > 0 ? all.slice(0, cut) : all; R.cut = body.length > 120000;
@@ -247,15 +260,16 @@ async function runOther(w, it, sel, { signal, say }, R0 = null, only = null) {
     const r = await chat({ task: t('拆文章：参考文献', 'Take apart: references'), signal, system: `Task: list the entries of this paper's reference list, in order.${cut > 0 ? '' : ' The text is the end of the paper; find the reference list in it.'} Copy each title exactly as printed. At most 80 entries.\nReturn for each entry: <r n="its number as printed, or empty"><title>title</title><authors>Family, Given; Family, Given</authors><year>yyyy</year><venue>journal, conference or publisher</venue><doi>DOI if printed, or empty</doi></r>\nIf there is no reference list, return NONE.`, user: refs });
     R.refs = parseItems(r, 'r').filter((x) => x.title).map((x) => ({ id: uid(), n: x.n || '', title: x.title, authors: parseAuthors(x.authors), year: (String(x.year || '').match(/\d{4}/) || [''])[0], venue: x.venue || '', doi: cleanDoi(x.doi), ok: L.includes(loose(x.title).slice(0, 50)), on: false }));
   } });
-  // 图、表、公式：先在本机从原页截出来（排在章节结构之后，好归到各节），再让 AI 把公式还原成 LaTeX
+  // 图、表、公式：在本机从原页截出来（和拆章节同时做，不等 AI），再让 AI 把公式还原成 LaTeX
   if (has(15)) {
-    steps.push({ id: 'assets', first: true, name: t('截出图、表、公式（本机）', 'Cropping figures, tables and equations (local)'), fn: () => pdfAssets(R, it, { signal, say }) });
+    steps.push({ id: 'assets', first: true, name: t('截出图、表、公式（本机）', 'Cropping figures, tables and equations (local)'), fn: async () => { await pdfAssets(R, it, { signal, say }); early?.(R); } });
     steps.push({ id: 'eqtex', name: t('公式还原成 LaTeX', 'Equations to LaTeX'), fn: async () => { if (!R.assets) throw new Error(t('要先截出公式，这一步才能做', 'The equations must be cropped first')); await eqTex(R, { signal, say }); } });
   }
   // 章节结构要重做的话，逐段的结果也得跟着重做；图表公式重截了，公式也要重新还原
   if (only?.includes('outline')) only = [...only, ...steps.filter((s) => s.id.startsWith('paras')).map((s) => s.id)];
   if (only?.includes('assets')) only = [...only, 'eqtex'];
   R.fails = await runSteps(only ? steps.filter((s) => only.includes(s.id)) : steps, say, signal);
+  assignSecs(R);
   if (R.struct) for (const s of R.struct.secs) s.paras.sort((a, b) => a.chunk - b.chunk || a.i - b.i);
   return R;
 }
@@ -263,6 +277,8 @@ async function runOther(w, it, sel, { signal, say }, R0 = null, only = null) {
 // ---------- 预览 ----------
 /** 有几步没完成：说清楚是哪几步、为什么，可以只重试这几步 */
 const failBox = (R, retry) => (R.fails?.length ? h('div.split-fail', { role: 'alert' }, h('strong', t(`有 ${R.fails.length} 步没完成，下面缺了对应的部分：`, `${R.fails.length} step(s) did not finish, so those parts are missing below:`)), h('ul', R.fails.map((f) => h('li', h('span', f.name), t('：', ': '), h('small', f.msg)))), row(btn(t('只重试这几步', 'Retry just these steps'), retry, 'main'))) : null);
+/** 以前拆的结果：没有图表公式，或者是旧方法截的 */
+const oldNote = (R, go) => { if (R.mode !== 'other' || R.fails?.some((f) => f.id === 'assets') || (R.assets && R.av === ASSET_V)) return null; return h('p.note', R.assets ? t('这篇的图表公式是用旧方法截的，表格可能配错编号。', 'These crops were made with the old method; some tables may carry the wrong number.') : t('这次结果里没有图、表、公式。', 'This result has no figures, tables or equations.'), ' ', btn(R.assets ? t('重新截一遍', 'Crop them again') : t('现在补拆', 'Take them out now'), go, 'quiet')); };
 const onBox = (x, k = 'on', label = t('要这一条', 'Keep this')) => h('input', { type: 'checkbox', checked: !!x[k], 'aria-label': label, onchange: (e) => { x[k] = e.target.checked; touch(); } });
 function partCard(R, n, kids, { note = '', toggle = true } = {}) {
   const p = PARTS().find((x) => x[0] === n); if (R.put[n] === undefined) R.put[n] = true;

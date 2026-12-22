@@ -89,7 +89,7 @@ import { refsAt, parseAuthors, sameTitle, pageChunks } from '../js/views/write/s
 import { chat } from '../js/ai.js';
 import { extractPdf, toLines } from '../js/figx.js';
 import { tabularRows, srcAssets, assetIssues } from '../js/views/write/assets.js';
-import { makeTestPdf } from './pdfgen.js';
+import { makeTestPdf, makeBelowPdf, makeLongPdf } from './pdfgen.js';
 import { symbolsOf, abbrevsOf, zhChecks } from '../js/views/write/norms.js';
 import { parseRefs, planRefs } from '../js/views/write/read.js';
 import { vaultNote } from '../js/views/write/progress.js';
@@ -186,6 +186,20 @@ await test('图表公式：按图注定位矢量图、三线表拆成单元格�
   eq(Q.map((a) => a.no), ['1', '2']); eq(Q[0].hint, 'y(t) = A x(t) + n(t)'); eq(Q[1].hint.split('\n'), ['P', 'SNR =', 'N + 1']); yes(/modelled/.test(Q[0].ctx), Q[0].ctx);
   for (const a of assets) yes(a.blob instanceof Blob && a.blob.size > 200, a.label);
   const z = toLines([{ s: '图 3 中的曲线表明误差随着信噪比升高而下降，而且我们的方法在每个信噪比下都更低', x0: 50, x1: 300, y0: 92, y1: 102, base: 100, size: 10 }]); yes(!/^图 3 .*/.test('') && z.length === 1);
+});
+await test('图表：表题在表下面时不会配错表；一栏全是图也能截；断了的编号列出来', async () => {
+  const { assets, missing } = await extractPdf(makeBelowPdf()); const T = assets.filter((a) => a.k === 'tab');
+  eq(T.map((a) => [a.no, a.rows]), [['1', [['Room', 'Size'], ['Office', '140'], ['Hall', '600']]], ['2', [['Method', 'Score'], ['Ours', '98.2'], ['CNN', '94.3']]], ['3', [['Part', 'Time'], ['Train', '6.1'], ['Test', '0.2']]]]);
+  const F = assets.filter((a) => a.k === 'fig'); eq(F.map((a) => [a.no, a.page, !!a.guess]), [['1', 2, false], ['2', 2, false], ['4', 2, false]]); for (const a of F) yes(a.box.x0 < 75 && a.box.x1 < 300 && a.box.y1 - a.box.y0 > 120 && a.box.y1 - a.box.y0 < 145, JSON.stringify(a.box));
+  eq(missing.map((m) => [m.k, m.no]), [['fig', '3']]);
+});
+await test('表格跨页：“Continued”并进同一张表，重复的表头只留一次，截图拼在一起', async () => {
+  const { assets, missing } = await extractPdf(makeLongPdf()); eq(assets.map((a) => [a.k, a.no, a.title, a.parts?.map((p) => p.page)]), [['tab', '1', 'Summary of the earlier studies.', [1, 2]]]); const a = assets[0];
+  eq([a.rows.length, a.rows[0], a.rows[1][0], a.rows.at(-1)[0]], [31, ['Work', 'Year', 'Task'], 'Study 1', 'Study 30']); yes(a.px[1] > a.parts.reduce((n, p) => n + (p.box.y1 - p.box.y0) * 3, 0), String(a.px)); eq(missing, []);
+});
+await test('页面在后台、屏幕不刷新时，截图照样能做完', async () => {
+  const raf = window.requestAnimationFrame; window.requestAnimationFrame = () => 0;
+  try { const r = await Promise.race([extractPdf(makeTestPdf()), new Promise((ok) => setTimeout(() => ok(null), 15000))]); yes(r && r.assets.every((a) => a.blob), 'stuck'); } finally { window.requestAnimationFrame = raf; }
 });
 await test('稿件里的图、表、公式：表格拆格、公式按环境编号、没引用的标出来', () => {
   eq(tabularRows('\\begin{table}\\caption{X}\\begin{tabular}{l|cc}\\toprule\nMethod & RMSE & Time \\\\\\midrule\nOurs & \\textbf{0.8} & 1.3 \\\\\n\\multicolumn{2}{c}{MUSIC} & 4.0 \\\\ % note\n\\bottomrule\\end{tabular}\\end{table}'), [['Method', 'RMSE', 'Time'], ['Ours', '0.8', '1.3'], ['MUSIC', '', '4.0']]);

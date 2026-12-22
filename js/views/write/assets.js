@@ -24,13 +24,26 @@ const csv = (rows) => '\ufeff' + rows.map((r) => r.map((c) => `"${String(c ?? ''
 const rowsOk = (a) => Array.isArray(a.rows) && a.rows.length > 0;
 
 // ---------- 别人的论文：截图 ----------
-/** 本机：读版面 → 找图注、表题、公式编号 → 截图存进浏览器 */
+/** 识别方法的版本：旧版本截的结果会提示重截 */
+export const ASSET_V = 2;
+const sameNo = (a, b) => a.k === b.k && String(a.no).toUpperCase() === String(b.no).toUpperCase();
+/** 文章里有这个编号，但还没截到的 */
+export const missingOf = (R) => (R.missing || []).filter((m) => !(R.assets || []).some((a) => sameNo(a, m)));
+/** 按页码把图表公式归到各节（章节目录可能比截图晚拆出来） */
+export function assignSecs(R) { const secs = (R.struct?.secs || []).filter((s) => s.page); if (secs.length) for (const a of R.assets || []) a.sec = secs.filter((s) => s.page <= a.page).at(-1)?.n || 0; }
+const pageText = (a) => { const z = Math.max(a.page, ...(a.parts || []).map((x) => x.page)); return z > a.page ? t(`第 ${a.page}–${z} 页`, `pp. ${a.page}–${z}`) : t(`第 ${a.page} 页`, `p. ${a.page}`); };
+/** 本机：读版面 → 找图注、表题、公式编号 → 截图存进浏览器。重截时，手动框选的和已经有的公式 LaTeX 会留下 */
 export async function pdfAssets(R, it, { signal, say }) {
   const buf = await pdfBytes(it); if (!buf) throw new Error(t('这篇导入时只存了文字，没有原 PDF。先点上面的“补上原 PDF 文件”，再重试这一步。', 'Only the text of this paper was kept at import. Click “Add the original PDF” above, then retry this step.'));
-  const { assets } = await extractPdf(buf, { signal, say: (a, b, ph) => say(ph === 'read' ? t(`正在看版面：第 ${a} / ${b} 页`, `Reading the layout: page ${a} of ${b}`) : t(`正在截图：${a} / ${b} 页`, `Cropping: ${a} of ${b} pages`)) });
-  await db.delPrefix('blobs', `${S.p.id}/asset/${it.id}/`); for (const k of [...urls.keys()]) if (k.includes(`/asset/${it.id}/`)) { URL.revokeObjectURL(urls.get(k)); urls.delete(k); }
-  const secs = R.struct?.secs || []; R.assets = [];
-  for (const a of assets) { const id = uid(); if (a.blob) await db.put('blobs', akey(it.id, id), a.blob); const { blob, mask, lim, ...rest } = a; R.assets.push({ ...rest, id, img: !!blob, on: a.k === 'tab' && (a.rows?.length || 0) >= 2, sec: secs.filter((s) => s.page && s.page <= a.page).at(-1)?.n || 0 }); }
+  const { assets, missing } = await extractPdf(buf, { signal, say: (a, b, ph) => say(ph === 'read' ? t(`正在看版面：第 ${a} / ${b} 页`, `Reading the layout: page ${a} of ${b}`) : t(`正在截图：${a} / ${b} 页`, `Cropping: ${a} of ${b} pages`)) });
+  const old = R.assets || []; const hand = old.filter((a) => a.manual && !assets.some((x) => sameNo(x, a))); const stay = new Set(hand.map((a) => akey(it.id, a.id)));
+  for (const k of (await db.keys('blobs')).filter((x) => String(x).startsWith(`${S.p.id}/asset/${it.id}/`) && !stay.has(x))) { await db.del('blobs', k); if (urls.has(k)) { URL.revokeObjectURL(urls.get(k)); urls.delete(k); } }
+  const next = [];
+  for (const a of assets) {
+    const id = uid(); if (a.blob) await db.put('blobs', akey(it.id, id), a.blob); const { blob, mask, lim, ...rest } = a; const was = a.k === 'eq' ? old.find((x) => sameNo(x, a) && x.tex) : null;
+    next.push({ ...rest, id, img: !!blob, on: a.k === 'tab' && !a.guess && (a.rows?.length || 0) >= 2, sec: 0, ...(was ? { tex: was.tex, texAi: was.texAi, on: was.on, extra: extraSymbols(was.tex, a.hint || '') } : null) });
+  }
+  R.assets = [...next, ...hand]; R.missing = missing; R.av = ASSET_V; assignSecs(R);
   R.assetsAt = stamp();
 }
 const EQ_SYS = `Task: rebuild display equations taken from a PDF as LaTeX. The text comes from the PDF's text layer, so it is jumbled: ^{...} marks raised smaller text (superscripts), _{...} marks lowered smaller text (subscripts), and the lines of one equation are listed from top to bottom, so a fraction shows its numerator line and then its denominator line. Large brackets, roots and sums may appear as stray characters or be missing. Rebuild each equation as the paper most likely prints it, with standard notation. Use only the symbols that appear; do not add terms. Use \\mathbf only where the text makes boldness clear. Where a part cannot be recovered, write \\text{?} there.
@@ -94,17 +107,19 @@ async function fillPic(el, a, o, big = false) {
 }
 function card(R, a, o) {
   const pic = h('div.asset-pic'); fillPic(pic, a, o);
-  const tags = [a.guess && tag(t('位置是估的', 'Position guessed'), 'warn'), a.manual && tag(t('手动框选', 'Cropped by hand')), !o.mine && a.k === 'tab' && !rowsOk(a) && tag(t('没有文字层，只有图', 'Image only, no text layer')), !o.mine && a.k === 'eq' && !a.tex && tag(t('还没还原成 LaTeX', 'No LaTeX yet')), a.k === 'eq' && a.extra?.length && tag(t('LaTeX 里有原文没有的符号', 'LaTeX has symbols not in the source'), 'bad'), o.mine && a.k !== 'eq' && (!a.key || !a.refd) && tag(t('正文没引用', 'Not referred to'), 'warn'), o.mine && a.k !== 'eq' && !a.title && tag(t('没有标题', 'No caption'), 'bad')].filter(Boolean);
+  const tags = [a.guess && tag(a.k === 'tab' ? t('拿不准是不是这张表，请核对', 'Not sure this is the right table; check it') : t('位置是估的', 'Position guessed'), 'warn'), a.parts?.length > 1 && tag(t(`跨 ${a.parts.length} 页，已合并`, `Joined from ${a.parts.length} pages`), 'info'), a.manual && tag(t('手动框选', 'Cropped by hand')), !o.mine && a.k === 'tab' && !rowsOk(a) && tag(t('没有文字层，只有图', 'Image only, no text layer')), !o.mine && a.k === 'eq' && !a.tex && tag(t('还没还原成 LaTeX', 'No LaTeX yet')), a.k === 'eq' && a.extra?.length && tag(t('LaTeX 里有原文没有的符号', 'LaTeX has symbols not in the source'), 'bad'), o.mine && a.k !== 'eq' && (!a.key || !a.refd) && tag(t('正文没引用', 'Not referred to'), 'warn'), o.mine && a.k !== 'eq' && !a.title && tag(t('没有标题', 'No caption'), 'bad')].filter(Boolean);
   const open = () => openAsset(R, a, o);
   return h('article.asset', { tabindex: '0', role: 'button', 'aria-label': `${a.label} ${a.title || ''}`, onclick: (e) => { if (!e.target.closest('input')) open(); }, onkeydown: (e) => { if (e.key === 'Enter' && e.target.tagName !== 'INPUT') open(); } }, pic,
-    h('div.asset-cap', !o.mine && a.k !== 'fig' ? h('input', { type: 'checkbox', checked: !!a.on, 'aria-label': t('放进素材', 'Add to materials'), title: t('勾上的放进“素材”', 'Ticked ones go to Materials'), onchange: (e) => { a.on = e.target.checked; touch(); } }) : null, h('strong', a.label), h('span', a.title || (a.k === 'eq' ? '' : '')), h('small', o.mine ? '' : t(`第 ${a.page} 页`, `p. ${a.page}`))), tags.length ? h('div.row.asset-tags', tags) : null);
+    h('div.asset-cap', !o.mine && a.k !== 'fig' ? h('input', { type: 'checkbox', checked: !!a.on, 'aria-label': t('放进素材', 'Add to materials'), title: t('勾上的放进“素材”', 'Ticked ones go to Materials'), onchange: (e) => { a.on = e.target.checked; touch(); } }) : null, h('strong', a.label), h('span', a.title || (a.k === 'eq' ? '' : '')), h('small', o.mine ? '' : pageText(a))), tags.length ? h('div.row.asset-tags', tags) : null);
 }
+const missName = (m) => (m.k === 'eq' ? t(`公式 (${m.no})`, `Eq. (${m.no})`) : m.k === 'fig' ? t(`图 ${m.no}`, `Fig. ${m.no}`) : t(`表 ${m.no}`, `Table ${m.no}`));
 /** 图、表、公式三个标签页 + 缩略图 */
 export function assetPanel(R, o) {
   const A = R.assets || []; R.atab ||= 'fig'; const cur = A.filter((a) => a.k === R.atab); const n = (k) => A.filter((a) => a.k === k).length;
   const tabs = seg([['fig', `${KN().fig} ${n('fig')}`], ['tab', `${KN().tab} ${n('tab')}`], ['eq', `${KN().eq} ${n('eq')}`]], R.atab, (v) => { R.atab = v; touch(); o.redraw(); }, t('图、表、公式', 'Figures, tables, equations'));
-  const noEq = A.filter((a) => a.k === 'eq' && !a.tex).length;
-  return [tabs, cur.length ? h('div.asset-grid', cur.map((a) => card(R, a, o))) : h('p.note', t(`没有找到${KN()[R.atab]}。`, `No ${KN()[R.atab].toLowerCase()} found.`)),
+  const noEq = A.filter((a) => a.k === 'eq' && !a.tex).length; const miss = o.mine || !o.it ? [] : missingOf(R); const here = miss.filter((m) => m.k === R.atab); const away = Object.entries(KN()).filter(([k]) => k !== R.atab && miss.some((m) => m.k === k)).map(([k, name]) => `${name} ${miss.filter((m) => m.k === k).length}`);
+  const missBox = here.length || away.length ? h('div.row.asset-miss', here.length ? [h('span', t('文章里有、但没截到：', 'In the paper but not cropped: ')), here.map((m) => btn(missName(m), () => cropTool(R, o, m), 'chip')), h('small', t('点编号，在原页上框出来。', 'Click a number to frame it on the page.'))] : null, away.length ? h('small', t(`别的标签页里也有没截到的：${away.join('，')}`, `Also missing in other tabs: ${away.join(', ')}`)) : null) : null;
+  return [tabs, missBox, cur.length ? h('div.asset-grid', cur.map((a) => card(R, a, o))) : h('p.note', t(`没有找到${KN()[R.atab]}。`, `No ${KN()[R.atab].toLowerCase()} found.`)),
     row(A.length ? btn(t('全部打包下载', 'Download all (ZIP)'), () => zipAll(R, o)) : null, !o.mine && o.it ? btn(t('从原页框选补一个', 'Crop one from the page'), () => cropTool(R, o)) : null, !o.mine && noEq && o.runEq ? btn(t(`还没还原的 ${noEq} 个公式让 AI 还原成 LaTeX`, `Turn the ${noEq} remaining equations into LaTeX`), () => o.runEq(), 'quiet') : null)];
 }
 /** 某一节里的图表公式：小按钮，点了打开 */
@@ -161,8 +176,8 @@ async function showOnPage(it, a) {
   const pdf = await openPdf(buf); try { const S2 = 1.6; const cv = await renderPage(pdf, a.page, S2); cv.className = 'pagecanvas'; const mark = h('div.pagebox'); fill(wrap, h('div.cropbox', cv, mark)); const place = () => { const k = cv.clientWidth / cv.width * S2; Object.assign(mark.style, { left: `${(a.box.x0 - 4) * k}px`, top: `${(a.box.y0 - 4) * k}px`, width: `${(a.box.x1 - a.box.x0 + 8) * k}px`, height: `${(a.box.y1 - a.box.y0 + 8) * k}px` }); mark.scrollIntoView({ block: 'center' }); }; requestAnimationFrame(place); } finally { pdf.destroy(); }
 }
 /** 自动没找到的：在原页上拖一个框，当图、表或公式加进来 */
-function cropTool(R, o) {
-  const it = o.it; let page = R.assets?.find((a) => a.k === R.atab)?.page || 1; let kind = R.atab || 'fig'; let box = null; let cv = null; let pdf = null; let start = null; const S2 = 1.6; const meta = { no: '', title: '' };
+function cropTool(R, o, want = null) {
+  const it = o.it; let page = want?.page || R.assets?.find((a) => a.k === R.atab)?.page || 1; let kind = want?.k || R.atab || 'fig'; let box = null; let cv = null; let pdf = null; let start = null; const S2 = 1.6; const meta = { no: want?.no || '', title: '' };
   const stage = h('div.cropbox'); const sel = h('div.cropsel', { hidden: true }); const label = h('span'); const note = h('p.note', t('在页面上按住拖动，框出要的那一块。表格和公式会顺带读出框里的文字。', 'Drag on the page to frame what you want. Text inside the frame is read for tables and equations.'));
   const load = async () => { box = null; sel.hidden = true; fill(label, t(`第 ${page} / ${pdf.numPages} 页`, `Page ${page} of ${pdf.numPages}`)); cv = await renderPage(pdf, page, S2); cv.className = 'pagecanvas'; fill(stage, cv, sel);
     const pt = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * cv.width / S2, (e.clientY - r.top) / r.height * cv.height / S2]; };
@@ -170,7 +185,7 @@ function cropTool(R, o) {
     cv.onpointerdown = (e) => { try { cv.setPointerCapture(e.pointerId); } catch { /* 有的浏览器不支持 */ } start = pt(e); box = null; sel.hidden = true; };
     cv.onpointermove = (e) => { if (!start) return; const [x, y] = pt(e); box = { x0: Math.min(x, start[0]), y0: Math.min(y, start[1]), x1: Math.max(x, start[0]), y1: Math.max(y, start[1]) }; show(); };
     cv.onpointerup = () => { start = null; if (box && (box.x1 - box.x0 < 6 || box.y1 - box.y0 < 6)) { box = null; sel.hidden = true; } }; };
-  modal(t('从原页框选', 'Crop from the page'), (close) => {
+  modal(want ? t(`从原页框出${missName(want)}`, `Frame ${missName(want)} on the page`) : t('从原页框选', 'Crop from the page'), (close) => {
     const kinds = seg([['fig', KN().fig], ['tab', KN().tab], ['eq', KN().eq]], kind, (v) => { kind = v; }, t('当作', 'As'));
     (async () => { const buf = await pdfBytes(it); if (!buf) { fill(stage, h('p.note.bad', t('没有原 PDF 文件', 'The original PDF is missing'))); return; } pdf = await openPdf(buf); await load(); })();
     const add = async () => {
@@ -180,7 +195,7 @@ function cropTool(R, o) {
       R.atab = kind; touch(); close(); o.redraw(); toast(t(`已加进来：${lab}`, `Added: ${lab}`), 'good');
     };
     return [row(btn('‹', async () => { if (pdf && page > 1) { page--; await load(); } }, 'icon', { 'aria-label': t('上一页', 'Previous page') }), label, btn('›', async () => { if (pdf && page < pdf.numPages) { page++; await load(); } }, 'icon', { 'aria-label': t('下一页', 'Next page') }), h('span.grow'), kinds),
-      note, h('div.pagewrap', stage), h('div.two', h('label.field', h('span', t('编号（可不填）', 'Number (optional)')), h('input', { type: 'text', oninput: (e) => { meta.no = e.target.value; } })), h('label.field', h('span', t('标题（可不填）', 'Caption (optional)')), h('input', { type: 'text', oninput: (e) => { meta.title = e.target.value; } }))),
+      note, h('div.pagewrap', stage), h('div.two', h('label.field', h('span', t('编号（可不填）', 'Number (optional)')), h('input', { type: 'text', value: meta.no, oninput: (e) => { meta.no = e.target.value; } })), h('label.field', h('span', t('标题（可不填）', 'Caption (optional)')), h('input', { type: 'text', oninput: (e) => { meta.title = e.target.value; } }))),
       h('div.row.end', btn(t('加进来', 'Add it'), add, 'main'))];
   }, { wide: true }).then(() => pdf?.destroy());
 }

@@ -46,8 +46,32 @@ export function makeTestPdf() {
     { x: 60, y: 284, t: 'Fig. 2. Angle spectrum of the proposed estimator compared with MUSIC and Bartlett beamforming at 0 dB.', z: 8 },
     ...col(L, 310, 30), ...col(R, 310, 30),
   ];
+  return build([p1, p2]);
+}
+/** 三线表：x0–x1 之间，每行几格 */
+function table(x0, x1, y, rows) {
+  const w = (x1 - x0) / rows[0].length; const out = [{ line: [x0, y, x1, y] }, { line: [x0, y + 14, x1, y + 14], w: 0.5 }];
+  rows.forEach((r, i) => r.forEach((c, k) => out.push({ x: x0 + 8 + k * w, y: y + 10 + i * 13, t: c, z: 8 }))); out.push({ line: [x0, y + 4 + rows.length * 13, x1, y + 4 + rows.length * 13] }); return out;
+}
+const plot = (x, y, w, hgt) => [{ line: [x, y, x, y + hgt] }, { line: [x, y + hgt, x + w, y + hgt] }, { poly: [[x + 5, y + 5], [x + w / 2, y + hgt / 2], [x + w - 5, y + hgt - 8]] }];
+/** 表题都在表下面，两张表上下挨着；第 2 页左栏全是图；正文提到的 Fig. 3 其实没有图 */
+export function makeBelowPdf() {
+  const L = 54; const R = 315; const cap = (y, t) => ({ x: R + 20, y, t, z: 8 });
+  const p1 = [...col(L, 80, 50), ...table(R, 558, 80, [['Room', 'Size'], ['Office', '140'], ['Hall', '600']]), cap(136, 'Table 1. Rooms used in the tests.'), ...table(R, 558, 160, [['Method', 'Score'], ['Ours', '98.2'], ['CNN', '94.3']]), cap(216, 'Table 2. Accuracy of the methods.'), ...col(R, 250, 36)];
+  const p2 = [...plot(70, 90, 210, 130), { x: 80, y: 240, t: 'Fig. 1. Error against the noise level.', z: 8 }, ...plot(70, 290, 210, 130), { x: 80, y: 440, t: 'Fig. 2. Error against the array size.', z: 8 }, ...plot(70, 490, 210, 130), { x: 80, y: 640, t: 'Fig. 4. Error against the source angle.', z: 8 }, ...col(R, 80, 50)];
+  const p3 = [...col(L, 80, 50), ...table(R, 558, 80, [['Part', 'Time'], ['Train', '6.1'], ['Test', '0.2']]), cap(136, 'Table 3. Running time in seconds.'), ...col(R, 170, 42)];
+  return build([p1, p2, p3]);
+}
+/** 一张表跨两页，第二页写着 Continued，表头重复一次 */
+export function makeLongPdf() {
+  const head = ['Work', 'Year', 'Task']; const rows = (a, b) => Array.from({ length: b - a }, (_, i) => [`Study ${a + i}`, String(2000 + a + i), 'Sensing']);
+  const p1 = [...col(54, 80, 20), ...col(315, 80, 20), { x: 220, y: 340, t: 'Table 1. Summary of the earlier studies.', z: 8 }, ...table(54, 558, 350, [head, ...rows(1, 21)])];
+  const p2 = [{ x: 250, y: 80, t: 'Table 1. Continued', z: 8 }, ...table(54, 558, 90, [head, ...rows(21, 31)]), ...col(54, 280, 30), ...col(315, 280, 30)];
+  return build([p1, p2]);
+}
+function build(pages) {
   const objs = ['<< /Type /Catalog /Pages 2 0 R >>', null, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']; const kids = [];
-  for (const ops of [p1, p2]) { const s = page(ops); objs.push(`<< /Length ${s.length} >>\nstream\n${s}\nendstream`); const cid = objs.length; objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${cid} 0 R >>`); kids.push(objs.length); }
+  for (const ops of pages) { const s = page(ops); objs.push(`<< /Length ${s.length} >>\nstream\n${s}\nendstream`); const cid = objs.length; objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${cid} 0 R >>`); kids.push(objs.length); }
   objs[1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;
   let out = '%PDF-1.4\n'; const offs = []; objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
   const x = out.length; out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${x}\n%%EOF`;
