@@ -1,19 +1,11 @@
 // 读外部文件：Word、Zotero 导出（RIS、CSL JSON）、CSV 数据表
 // Readers for outside files: Word, Zotero exports (RIS, CSL JSON) and CSV tables
 
+import { openZip } from './zip.js';
+
 /** 解开 zip（docx 就是 zip），返回 Map(文件名 -> Uint8Array) */
 export async function unzip(blob) {
-  const buf = new Uint8Array(await blob.arrayBuffer()); const v = new DataView(buf.buffer); const out = new Map();
-  let e = buf.length - 22; while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw new Error('not a zip');
-  let p = v.getUint32(e + 16, true); const n = v.getUint16(e + 10, true); const dec = new TextDecoder();
-  for (let k = 0; k < n; k++) {
-    if (v.getUint32(p, true) !== 0x02014b50) break;
-    const method = v.getUint16(p + 10, true); const size = v.getUint32(p + 20, true); const nl = v.getUint16(p + 28, true); const xl = v.getUint16(p + 30, true); const cl = v.getUint16(p + 32, true); const off = v.getUint32(p + 42, true);
-    const name = dec.decode(buf.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
-    const at = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true); const raw = buf.subarray(at, at + size);
-    if (method === 0) out.set(name, raw);
-    else if (method === 8) out.set(name, new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()));
-  }
+  const out = new Map(); for (const [name, f] of await openZip(blob)) if (f.method === 0 || f.method === 8) out.set(name, await f.read());
   return out;
 }
 /** Word 正文 → 带 # 标题的纯文本 */
